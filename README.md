@@ -1,10 +1,10 @@
 # All Skills In One
 
-Kho lưu trữ tổng hợp **77 bộ AI Skills, framework và công cụ phát triển** được sưu tầm và tải về từ nhiều nguồn và tác giả mã nguồn mở uy tín trên GitHub (như Anthropic, Addy Osmani, Meta, ByteDance, Cloudflare, Hugging Face, LangChain, PyTorch, v.v.).
+Kho lưu trữ tổng hợp **78 bộ AI Skills, framework và công cụ phát triển** được sưu tầm và tải về từ nhiều nguồn và tác giả mã nguồn mở uy tín trên GitHub (như Anthropic, Addy Osmani, Meta, ByteDance, Cloudflare, Hugging Face, LangChain, PyTorch, v.v.).
 
 ## 🧭 Điều Hướng & ⭐ Bộ Lọc Ngôi Sao
 
-**Nhóm ngành:** [💻 Phần Mềm & Coding (13)](#-kỹ-thuật-phần-mềm--coding-agents) · [🤖 Agent & Tự Động Hóa (5)](#-nền-tảng-agent-framework--tự-động-hóa) · [🛡️ An Ninh Mạng (6)](#-an-ninh-mạng-pentest--red-teaming) · [🎨 UI/UX & 3D (13)](#-thiết-kế-uiux-đồ-họa--frontend-3d) · [🎬 Video & Âm Thanh (11)](#-sản-xuất-video-âm-thanh--đa-phương-tiện) · [🌐 Web & SEO (6)](#-trình-duyệt-thu-thập-dữ-liệu-web--seo) · [🔬 Khoa Học & Tri Thức (8)](#-nghiên-cứu-khoa-học-học-thuật--quản-trị-tri-thức) · [📈 Tiếp Thị & Nội Dung (4)](#-tiếp-thị-nội-dung--năng-suất) · [📚 Giáo Dục (5)](#-giáo-dục-lộ-trình-học-tập--giảng-dạy) · [⚙️ ML/DL & LLM (6)](#-hạ-tầng-mldl-backend--đánh-giá-llm) · [📦 Cài Đặt](#-cách-cài-đặt) · [🚀 Sử Dụng](#-cách-sử-dụng)
+**Nhóm ngành:** [💻 Phần Mềm & Coding (14)](#-kỹ-thuật-phần-mềm--coding-agents) · [🤖 Agent & Tự Động Hóa (5)](#-nền-tảng-agent-framework--tự-động-hóa) · [🛡️ An Ninh Mạng (6)](#-an-ninh-mạng-pentest--red-teaming) · [🎨 UI/UX & 3D (13)](#-thiết-kế-uiux-đồ-họa--frontend-3d) · [🎬 Video & Âm Thanh (11)](#-sản-xuất-video-âm-thanh--đa-phương-tiện) · [🌐 Web & SEO (6)](#-trình-duyệt-thu-thập-dữ-liệu-web--seo) · [🔬 Khoa Học & Tri Thức (8)](#-nghiên-cứu-khoa-học-học-thuật--quản-trị-tri-thức) · [📈 Tiếp Thị & Nội Dung (4)](#-tiếp-thị-nội-dung--năng-suất) · [📚 Giáo Dục (5)](#-giáo-dục-lộ-trình-học-tập--giảng-dạy) · [⚙️ ML/DL & LLM (6)](#-hạ-tầng-mldl-backend--đánh-giá-llm) · [📦 Cài Đặt](#-cách-cài-đặt) · [🚀 Sử Dụng](#-cách-sử-dụng)
 
 ---
 
@@ -12,7 +12,7 @@ Kho lưu trữ tổng hợp **77 bộ AI Skills, framework và công cụ phát 
 
 ### 💻 Kỹ Thuật Phần Mềm & Coding Agents
 
-*Các bộ skill, quy trình phát triển (TDD, review, planning), bộ nhớ phiên làm việc và công cụ tối ưu cho lập trình viên cùng AI coding agents.* (**13 bộ skills**)
+*Các bộ skill, quy trình phát triển (TDD, review, planning), bộ nhớ phiên làm việc và công cụ tối ưu cho lập trình viên cùng AI coding agents.* (**14 bộ skills**)
 
 | # | Repository | Stars | Author | Primary Focus | Key Features |
 |---|------------------------|-------:|---------|---------------|--------------|
@@ -28,7 +28,8 @@ Kho lưu trữ tổng hợp **77 bộ AI Skills, framework và công cụ phát 
 | 10 | [Addyosmani Agent Skills](addyosmani-agent-skills) | ⭐ 124,494 | [@addyosmani](https://github.com/addyosmani/agent-skills) | Agent skills collection | Bộ sưu tập các agent skills và tiện ích chọn lọc dành cho coding agents |
 | 11 | [Claude Mem](claude-mem) | ⭐ 122,881 | [@thedotmack](https://github.com/thedotmack/claude-mem) | Persistent cross-session agent memory | Tự động ghi lại hoạt động phiên làm việc, nén ngữ cảnh bằng AI và nạp lại thông tin liên quan cho các phiên sau |
 | 12 | [Composio Awesome Claude Skills](awesome-claude-skills) | ⭐ 81,626 | [@ComposioHQ](https://github.com/ComposioHQ/awesome-claude-skills) | Curated Claude skills & tools | Hơn 1.000 tích hợp qua MCP Gateway: kết nối ứng dụng, gửi email, tạo issue tự động; giấy phép Apache 2.0 |
-| 13 | [Planning with Files](planning-with-files) | ⭐ 28,690 | [@OthmanAdi](https://github.com/OthmanAdi/planning-with-files) | Context-resilient agent planning | Hệ thống lập kế hoạch bằng Markdown giúp giữ ngữ cảnh sau khi reset context, tách biệt các tác vụ song song và ghi lại kết quả kiểm thử; hỗ trợ Claude Code, Codex, Cursor, OpenCode, GitHub Copilot |
+| 13 | [Context7](context7) | ⭐ 66,718 | [@upstash](https://github.com/upstash/context7) | Up-to-date docs for AI agents | Cung cấp tài liệu và ví dụ code mới nhất theo đúng phiên bản thư viện trực tiếp vào ngữ cảnh của coding agent qua CLI (`ctx7`) hoặc MCP Server, tránh lỗi API cũ và ảo giác |
+| 14 | [Planning with Files](planning-with-files) | ⭐ 28,690 | [@OthmanAdi](https://github.com/OthmanAdi/planning-with-files) | Context-resilient agent planning | Hệ thống lập kế hoạch bằng Markdown giúp giữ ngữ cảnh sau khi reset context, tách biệt các tác vụ song song và ghi lại kết quả kiểm thử; hỗ trợ Claude Code, Codex, Cursor, OpenCode, GitHub Copilot |
 
 ### 🤖 Nền Tảng Agent, Framework & Tự Động Hóa
 
