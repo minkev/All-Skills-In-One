@@ -1,0 +1,288 @@
+import {PlayerInternals} from '@remotion/player';
+import React, {
+	useCallback,
+	useContext,
+	useImperativeHandle,
+	useMemo,
+	useRef,
+	useState,
+} from 'react';
+import {Internals} from 'remotion';
+import {checkFullscreenSupport} from '../helpers/check-fullscreen-support';
+import {BACKGROUND, DIVIDER_COLOR} from '../helpers/colors';
+import {getCanvasFileType} from '../helpers/get-preview-file-type';
+import {
+	useIsStill,
+	useIsVideoComposition,
+} from '../helpers/is-current-selected-still';
+import {MOBILE_LAYOUT_BREAKPOINT} from '../helpers/mobile-layout';
+import {TIMELINE_PADDING} from '../helpers/timeline-layout';
+import {loadLoopOption, loopSetterRef} from '../state/loop';
+import {AddMarkerShortcut} from './AddMarkerShortcut';
+import {CheckboardToggle} from './CheckboardToggle';
+import {FpsCounter} from './FpsCounter';
+import {FullScreenToggle} from './FullscreenToggle';
+import {INSPECTOR_RIGHT_EDGE_INSET} from './InspectorPanelLayout';
+import {Flex, Spacing} from './layout';
+import {LoopToggle} from './LoopToggle';
+import {MuteToggle} from './MuteToggle';
+import {PlaybackKeyboardShortcutsManager} from './PlaybackKeyboardShortcutsManager';
+import {PlaybackRatePersistor} from './PlaybackRatePersistor';
+import {PlaybackRateSelector} from './PlaybackRateSelector';
+import {PlayPause} from './PlayPause';
+import {PreviewToolbarOverflowButton} from './PreviewToolbarOverflowButton';
+import {PreviewViewOptionsDropdown} from './PreviewViewOptionsDropdown';
+import {RenderButton} from './RenderButton';
+import {SizeSelector} from './SizeSelector';
+import {SnappingToggle} from './SnappingToggle';
+import {SplitterHandle, SPLITTER_HANDLE_SIZE} from './Splitter/SplitterHandle';
+import {TimelineInOutPointToggle} from './TimelineInOutToggle';
+
+const TOOLBAR_HEIGHT = 40;
+
+const container: React.CSSProperties = {
+	display: 'flex',
+	position: 'relative',
+	justifyContent: 'center',
+	boxShadow: `inset 0 1px ${DIVIDER_COLOR}`,
+	alignItems: 'center',
+	flexDirection: 'row',
+	background: BACKGROUND,
+	height: TOOLBAR_HEIGHT,
+	zIndex: 0,
+};
+
+const splitter: React.CSSProperties = {
+	position: 'absolute',
+	left: 0,
+	right: 0,
+	top: -SPLITTER_HANDLE_SIZE / 2,
+	zIndex: 1,
+};
+
+const noop = () => undefined;
+
+const centeredPlayButton: React.CSSProperties = {
+	position: 'absolute',
+	left: '50%',
+	top: 0,
+	height: TOOLBAR_HEIGHT,
+	display: 'flex',
+	alignItems: 'center',
+	transform: 'translateX(-50%)',
+};
+
+const sideContainer: React.CSSProperties = {
+	width: 300,
+	height: 30,
+	display: 'flex',
+	flexDirection: 'row',
+	alignItems: 'center',
+};
+
+const padding: React.CSSProperties = {
+	width: TIMELINE_PADDING,
+};
+
+const toolbarControl: React.CSSProperties = {
+	display: 'flex',
+	flexShrink: 0,
+};
+
+const renderRightSpacing: React.CSSProperties = {
+	flexShrink: 0,
+	width: INSPECTOR_RIGHT_EDGE_INSET - 5.5,
+};
+
+const PreviewToolbarControl: React.FC<{
+	readonly children: React.ReactNode;
+}> = ({children}) => {
+	const onPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+		// Prevent deselection of currently selected items
+		e.stopPropagation();
+	}, []);
+
+	return (
+		<div style={toolbarControl} onPointerDown={onPointerDown}>
+			{children}
+		</div>
+	);
+};
+
+export const PreviewToolbar: React.FC<{
+	readonly readOnlyStudio: boolean;
+	readonly bufferStateDelayInMilliseconds: number;
+}> = ({readOnlyStudio, bufferStateDelayInMilliseconds}) => {
+	const ref = useRef<HTMLDivElement>(null);
+	const size = PlayerInternals.useElementSize(ref, {
+		triggerOnWindowResize: true,
+		shouldApplyCssTransforms: true,
+	});
+	const width = Math.round(size?.width ?? window.innerWidth);
+	const isNarrow = width < MOBILE_LAYOUT_BREAKPOINT;
+	const containerStyle = useMemo((): React.CSSProperties => {
+		return {
+			...container,
+			// Keep the two flexible gaps equal in whole pixels at odd widths.
+			paddingRight: width % 2,
+		};
+	}, [width]);
+	const playButtonStyle = useMemo((): React.CSSProperties => {
+		return {
+			...centeredPlayButton,
+			left: size === null ? '50%' : Math.floor(width / 2),
+		};
+	}, [size, width]);
+	const {playbackRate, setPlaybackRate} = Internals.usePlaybackRate();
+
+	const [playerMuted, setPlayerMuted] = Internals.usePlayerMutedState();
+	const {canvasContent} = useContext(Internals.CompositionManager);
+	const isVideoComposition = useIsVideoComposition();
+	const showCompositionControls = canvasContent?.type === 'composition';
+	const showCanvasViewControls =
+		showCompositionControls || getCanvasFileType(canvasContent) === 'video';
+
+	const isStill = useIsStill();
+
+	const [loop, setLoop] = useState(loadLoopOption());
+	useImperativeHandle(loopSetterRef, () => setLoop, [setLoop]);
+
+	const isFullscreenSupported = checkFullscreenSupport();
+
+	return (
+		<div ref={ref} style={containerStyle} className="css-reset">
+			<div className="remotion-preview-toolbar-splitter" style={splitter}>
+				<SplitterHandle
+					label={null}
+					allowToCollapse="none"
+					onCollapse={noop}
+					onCollapseDuringDrag={null}
+				/>
+			</div>
+			<div style={sideContainer}>
+				<div style={padding} />
+				{isNarrow ? null : (
+					<PreviewToolbarControl>
+						<SizeSelector />
+					</PreviewToolbarControl>
+				)}
+				{!isNarrow && (isStill || isVideoComposition) ? (
+					<>
+						<Spacing x={2} />
+						<PreviewToolbarControl>
+							<PlaybackRateSelector
+								setPlaybackRate={setPlaybackRate}
+								playbackRate={playbackRate}
+							/>
+						</PreviewToolbarControl>
+					</>
+				) : null}
+				{isNarrow ? (
+					<>
+						<PreviewToolbarControl>
+							<PreviewToolbarOverflowButton
+								showFullscreen={Boolean(canvasContent && isFullscreenSupported)}
+								showPlaybackRate={isVideoComposition}
+								showLoop={isVideoComposition}
+								showCanvasViewControls={showCanvasViewControls}
+								showCompositionControls={showCompositionControls}
+								playbackRate={playbackRate}
+								setPlaybackRate={setPlaybackRate}
+								loop={loop}
+								setLoop={setLoop}
+							/>
+						</PreviewToolbarControl>
+						<Spacing x={1.5} />
+					</>
+				) : null}
+				{isVideoComposition && isNarrow ? (
+					<PreviewToolbarControl>
+						<MuteToggle muted={playerMuted} setMuted={setPlayerMuted} />
+					</PreviewToolbarControl>
+				) : null}
+			</div>
+			<Flex />
+
+			{isVideoComposition && !isNarrow ? (
+				<>
+					<Spacing x={2} />
+					<PreviewToolbarControl>
+						<LoopToggle loop={loop} setLoop={setLoop} />
+					</PreviewToolbarControl>
+					<PreviewToolbarControl>
+						<MuteToggle muted={playerMuted} setMuted={setPlayerMuted} />
+					</PreviewToolbarControl>
+					<Spacing x={1} />
+				</>
+			) : null}
+			{isVideoComposition ? (
+				<>
+					<PreviewToolbarControl>
+						<TimelineInOutPointToggle hidden={isNarrow} />
+					</PreviewToolbarControl>
+					<AddMarkerShortcut />
+					{isNarrow ? null : <Spacing x={3} />}
+					<div style={isNarrow ? playButtonStyle : toolbarControl}>
+						<PreviewToolbarControl>
+							<PlayPause
+								bufferStateDelayInMilliseconds={bufferStateDelayInMilliseconds}
+								loop={loop}
+								playbackRate={playbackRate}
+								muted={playerMuted}
+								hideNavigationControls={isNarrow}
+							/>
+						</PreviewToolbarControl>
+					</div>
+					{isNarrow ? null : <Spacing x={3} />}
+				</>
+			) : null}
+			{showCanvasViewControls ? (
+				<>
+					{isNarrow ? null : (
+						<PreviewToolbarControl>
+							<CheckboardToggle />
+						</PreviewToolbarControl>
+					)}
+					{readOnlyStudio || isNarrow || !showCompositionControls ? null : (
+						<PreviewToolbarControl>
+							<SnappingToggle />
+						</PreviewToolbarControl>
+					)}
+					{isNarrow ? null : (
+						<PreviewToolbarControl>
+							<PreviewViewOptionsDropdown
+								showCompositionControls={showCompositionControls}
+							/>
+						</PreviewToolbarControl>
+					)}
+				</>
+			) : null}
+			<Spacing x={2} />
+			{canvasContent && isFullscreenSupported ? (
+				<PreviewToolbarControl>
+					<FullScreenToggle hidden={isNarrow} />
+				</PreviewToolbarControl>
+			) : null}
+			<Flex />
+			<div style={sideContainer}>
+				<Flex />
+				{isNarrow ? null : <FpsCounter playbackSpeed={playbackRate} />}
+				<Spacing x={2} />
+				<PreviewToolbarControl>
+					<RenderButton
+						readOnlyStudio={readOnlyStudio}
+						size="compact"
+						narrow={isNarrow}
+					/>
+				</PreviewToolbarControl>
+				<div style={renderRightSpacing} />
+			</div>
+			<PlaybackKeyboardShortcutsManager
+				setPlaybackRate={setPlaybackRate}
+				setMuted={setPlayerMuted}
+				setLoop={setLoop}
+			/>
+			<PlaybackRatePersistor />
+		</div>
+	);
+};

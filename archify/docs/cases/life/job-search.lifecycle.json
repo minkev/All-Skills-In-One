@@ -1,0 +1,184 @@
+{
+  "schema_version": 3,
+  "diagram_type": "lifecycle",
+  "meta": {
+    "title": "Where Each Job Application Stands",
+    "locale": "en",
+    "quality_profile": "showcase",
+    "output": "job-search.lifecycle.html"
+  },
+  "mainPath": [
+    "saved",
+    "applied",
+    "screen",
+    "interviews",
+    "deciding",
+    "offer",
+    "accepted"
+  ],
+  "groups": [
+    {
+      "id": "main",
+      "label": "Application path"
+    },
+    {
+      "id": "waiting",
+      "label": "Waiting on them"
+    },
+    {
+      "id": "terminal",
+      "label": "Outcomes"
+    }
+  ],
+  "states": [
+    {
+      "id": "saved",
+      "type": "start",
+      "label": "Saved",
+      "sublabel": "role bookmarked",
+      "group": "main",
+      "icon": "flag"
+    },
+    {
+      "id": "applied",
+      "type": "active",
+      "label": "Applied",
+      "sublabel": "r\u00e9sum\u00e9 sent",
+      "group": "main",
+      "icon": "briefcase"
+    },
+    {
+      "id": "screen",
+      "type": "decision",
+      "label": "Recruiter Call",
+      "sublabel": "30 minutes",
+      "group": "main",
+      "icon": "person"
+    },
+    {
+      "id": "interviews",
+      "type": "active",
+      "label": "Interviews",
+      "sublabel": "3 rounds",
+      "group": "main",
+      "icon": "calendar"
+    },
+    {
+      "id": "offer",
+      "type": "success",
+      "label": "Offer",
+      "sublabel": "negotiate terms",
+      "group": "main"
+    },
+    {
+      "id": "silent",
+      "type": "waiting",
+      "label": "No Reply",
+      "sublabel": "2 weeks quiet",
+      "group": "waiting",
+      "icon": "clock"
+    },
+    {
+      "id": "deciding",
+      "type": "waiting",
+      "label": "Deciding",
+      "sublabel": "after final round",
+      "group": "waiting",
+      "icon": "clock"
+    },
+    {
+      "id": "rejected",
+      "type": "failure",
+      "label": "Rejected",
+      "sublabel": "keep the notes",
+      "group": "terminal"
+    },
+    {
+      "id": "accepted",
+      "type": "success",
+      "label": "Accepted",
+      "sublabel": "start date set",
+      "group": "terminal"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "saved",
+      "to": "applied",
+      "label": "apply"
+    },
+    {
+      "from": "applied",
+      "to": "screen",
+      "label": "callback"
+    },
+    {
+      "from": "screen",
+      "to": "interviews",
+      "label": "pass"
+    },
+    {
+      "from": "interviews",
+      "to": "deciding",
+      "variant": "dashed"
+    },
+    {
+      "from": "deciding",
+      "to": "offer",
+      "label": "yes",
+      "variant": "emphasis"
+    },
+    {
+      "from": "offer",
+      "to": "accepted",
+      "label": "sign"
+    },
+    {
+      "from": "applied",
+      "to": "silent",
+      "variant": "dashed"
+    },
+    {
+      "from": "silent",
+      "to": "applied",
+      "label": "follow up",
+      "variant": "emphasis"
+    },
+    {
+      "from": "screen",
+      "to": "rejected",
+      "variant": "security"
+    },
+    {
+      "from": "deciding",
+      "to": "rejected",
+      "variant": "security"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "The Path",
+      "items": [
+        "Track the application from a saved posting to a signed offer",
+        "Each application sits in exactly one state"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Waiting Is a State",
+      "items": [
+        "Follow up after two weeks without a reply",
+        "After the final round, track when the employer expects to decide"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Endings",
+      "items": [
+        "A rejection ends one application, not the search",
+        "Accepting an offer closes the loop"
+      ]
+    }
+  ]
+}

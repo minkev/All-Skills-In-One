@@ -1,0 +1,6392 @@
+import {afterEach, beforeEach, expect, test} from 'bun:test';
+import {
+	EditorInternals,
+	getTimelineCopy,
+	getTimelineLayerTrim,
+	getTimelinePaste,
+} from '@remotion/sdk';
+import {
+	parseEasingClipboardDataResult,
+	type BatchUpdateKeyframeSettingsRequest,
+} from '@remotion/studio-shared';
+import type {RefObject} from 'react';
+import {
+	Internals,
+	type EffectDefinition,
+	type InteractivitySchema,
+	type PropStatuses,
+	type SequenceNodePath,
+	type SequencePropsSubscriptionKey,
+	type TSequence,
+} from 'remotion';
+import {NoReactInternals} from 'remotion/no-react';
+import {getInspectorSelectableItems} from '../components/InspectorSequenceSection';
+import {getSelectedOutlineControlLayout} from '../components/selected-outline-control-layout';
+import type {SelectedOutline} from '../components/selected-outline-geometry';
+import {
+	cropOutlinePoints,
+	getSelectedCropInfo,
+	getSelectedTransformOriginInfo,
+} from '../components/selected-outline-measurement';
+import type {
+	SelectedOutlineCropDragTarget,
+	SelectedOutlineTarget,
+	SelectedOutlineTransformOriginDragTarget,
+} from '../components/selected-outline-types';
+import {canEditSelectedOutlineCrop} from '../components/selected-outline-types';
+import {
+	constrainUv,
+	getSelectedUvHandles,
+	getEffectUvOutline,
+	getUvCoordinateForPoint,
+	getUvEllipseInteractiveControls,
+	getUvHandleConnectionEllipses,
+	getUvHandleConnectionLines,
+	getUvHandlePosition,
+	roundUvCoordinate,
+	type SelectedOutlineUvHandle,
+} from '../components/selected-outline-uv';
+import {
+	applySelectedOutlineTransformOriginAxisLock,
+	compensateTranslateForTransformOrigin,
+	getOutlineSelectionInteraction,
+	getSelectedEffectFieldsBySequenceKey,
+	getSelectedOutlineActiveSchema,
+	getSelectedOutlineCropDragChanges,
+	getSelectedOutlineCropDragValues,
+	getSelectedOutlineCropFollowingTransformOrigin,
+	getSelectedOutlineRotationCornerInfo,
+	getSelectedOutlineTransformOriginDragChanges,
+	getSelectedOutlineTransformOriginLockedAxis,
+	getSelectedSequenceKeys,
+	getTransformedSvgViewportPoints,
+	orderOutlinesForRendering,
+	selectedOutlineTransformOriginSnapThresholdPx,
+	selectedOutlineUvSnapThresholdPx,
+	snapSelectedOutlineTransformOriginUv,
+	snapSelectedOutlineUv,
+} from '../components/SelectedOutlineOverlay';
+import {getSelectedOutlineUvHandleTimelineSelection} from '../components/SelectedOutlineUvControls';
+import {callDeleteKeyframes} from '../components/Timeline/call-delete-keyframe';
+import {deleteSelectedKeyframes} from '../components/Timeline/delete-selected-keyframe';
+import {deleteSelectedTimelineItems} from '../components/Timeline/delete-selected-timeline-item';
+import {duplicateSelectedTimelineItems} from '../components/Timeline/duplicate-selected-timeline-item';
+import {getParentTimelineSelection} from '../components/Timeline/get-parent-timeline-selection';
+import {propUpdateToSaveChange} from '../components/Timeline/prop-update-to-save-change';
+import {getTimelinePropResetTargets as getResetTargets} from '../components/Timeline/reset-selected-timeline-props';
+import {shouldSubscribeToSequenceProps} from '../components/Timeline/should-subscribe-to-sequence-props';
+import {getSelectedKeyframeControlNodePathInfos} from '../components/Timeline/TimelineKeyframeControls';
+import {
+	type TimelineSelection,
+	extendTimelineMarqueeSelection,
+	getAvailableTimelineSelectionState,
+	getClampedTimelineMarqueePoint,
+	getSelectableTimelineItems,
+	getSelectableTimelineSequenceSelections,
+	getTimelineMarqueeSelection,
+	getTimelineRowHighlightBackground,
+	getTimelineSelectionAfterInteraction,
+	getTimelineSelectionKey,
+	getTimelineSequenceSelectionKey,
+	isTimelineSelectionModifierEvent,
+	shouldSelectTimelineRowOnPointerDown,
+	TIMELINE_BACKGROUND,
+	TIMELINE_EXPANDED_SELECTED_BACKGROUND,
+	TIMELINE_HOVER_BACKGROUND,
+	TIMELINE_SELECTED_BACKGROUND,
+	TIMELINE_TICKS_BACKGROUND,
+	timelineMarqueeRectsIntersect,
+} from '../components/Timeline/TimelineSelection';
+import {
+	getTimelineSequenceMediaDurationDragLimits,
+	getTimelineSequenceLeftEdgeDragTargets,
+	getTimelineSequenceRollingEditTargets,
+} from '../components/Timeline/TimelineSequenceRightEdgeDragHandle';
+import {
+	getEasingSelections,
+	getSelectedEasingUpdate,
+	getSelectedEasingUpdates,
+	makeEasingDragOverride,
+	updateSelectedTimelineEasings,
+} from '../components/Timeline/update-selected-easing';
+import {
+	getConnectedCompositionFrame,
+	getSequenceDoubleClickAction,
+} from '../helpers/get-sequence-double-click-action';
+import type {SequenceNodePathInfo} from '../helpers/get-timeline-sequence-sort-key';
+import {
+	getProjectedEffects,
+	getClipboardSourceStatus,
+	setPendingEffectStatus,
+} from '../helpers/optimistic-effect-projection';
+import {
+	loadEditorShowOutlinesOption,
+	persistEditorShowOutlinesOption,
+} from '../state/editor-outlines';
+import {makeBrowserStudioOperations} from './make-browser-studio-operations';
+import {makeRuntimeValueStore} from './make-runtime-value-store';
+
+beforeEach(() => {
+	Internals.OptimisticEffects.clear();
+});
+
+afterEach(() => Internals.OptimisticEffects.clear());
+
+const {
+	getTimelineSequenceDurationDragTargets,
+	getTimelineSequenceLeftEdgeDragChanges,
+	isCascadingSequence,
+	isTimelineSequenceDurationDraggable,
+	isTimelineSequenceLeftEdgeDraggable,
+} = EditorInternals;
+
+const getTimelinePropResetTargets = (
+	options: Parameters<typeof getResetTargets>[0],
+) =>
+	getResetTargets(options)?.map(({updates, ...target}) => {
+		const {fieldKey, value, defaultValue} = propUpdateToSaveChange(
+			updates[0],
+			null,
+		);
+		return {...target, fieldKey, value, defaultValue};
+	}) ?? null;
+
+const makeKey = (
+	nodePath: SequenceNodePath,
+	effectKeys: string[][] = [],
+): SequencePropsSubscriptionKey => ({
+	absolutePath: '/project/src/Comp.tsx',
+	nodePath,
+	sequenceKeys: ['from', 'durationInFrames'],
+	effectKeys,
+	videoConfigValues: null,
+});
+
+const withMockLocalStorage = (callback: () => void) => {
+	const previousDescriptor = Object.getOwnPropertyDescriptor(
+		globalThis,
+		'localStorage',
+	);
+	const values = new Map<string, string>();
+	const localStorageMock: Storage = {
+		clear: () => values.clear(),
+		getItem: (key: string) => values.get(key) ?? null,
+		key: (index: number) => [...values.keys()][index] ?? null,
+		removeItem: (key: string) => values.delete(key),
+		setItem: (key: string, value: string) => values.set(key, value),
+		get length() {
+			return values.size;
+		},
+	};
+
+	Object.defineProperty(globalThis, 'localStorage', {
+		configurable: true,
+		value: localStorageMock,
+	});
+
+	try {
+		callback();
+	} finally {
+		if (previousDescriptor) {
+			Object.defineProperty(globalThis, 'localStorage', previousDescriptor);
+		} else {
+			Reflect.deleteProperty(globalThis, 'localStorage');
+		}
+	}
+};
+
+const makeNodePathInfo = (
+	nodePath: SequenceNodePath,
+	auxiliaryKeys: string[],
+	supportsEffects = true,
+	effectKeys: string[][] = [],
+): SequenceNodePathInfo => ({
+	sequenceSubscriptionKey: makeKey(nodePath, effectKeys),
+	auxiliaryKeys,
+	index: 0,
+	numberOfSequencesWithThisNodePath: 1,
+	supportsEffects,
+});
+
+const makeTimelineSequence = ({
+	schema,
+	effects = [],
+	id = 'sequence',
+	overrideId = 'override',
+	parentId = null,
+	refForOutline = null,
+	duration = 100,
+	from = 0,
+	premountDisplay = null,
+	postmountDisplay = null,
+	componentIdentity = null,
+	currentRuntimeValueDotNotation = {},
+	isInsideSeries = false,
+	startMediaFrom = 0,
+	trimBefore = null,
+	type = 'sequence',
+	showInTimeline = true,
+	singleChildComponent,
+	timelineOrder = null,
+	sequencePlaybackRate = 1,
+}: {
+	readonly schema: InteractivitySchema;
+	readonly effects?: readonly {readonly schema: InteractivitySchema}[];
+	readonly id?: string;
+	readonly overrideId?: string;
+	readonly parentId?: string | null;
+	readonly refForOutline?: RefObject<HTMLElement | null> | null;
+	readonly duration?: number;
+	readonly from?: number;
+	readonly premountDisplay?: number | null;
+	readonly postmountDisplay?: number | null;
+	readonly componentIdentity?: string | null;
+	readonly currentRuntimeValueDotNotation?: Record<string, unknown>;
+	readonly isInsideSeries?: boolean;
+	readonly startMediaFrom?: number;
+	readonly trimBefore?: number | null;
+	readonly type?: TSequence['type'];
+	readonly showInTimeline?: boolean;
+	readonly singleChildComponent?: unknown;
+	readonly timelineOrder?: number | null;
+	readonly sequencePlaybackRate?: number;
+}): TSequence =>
+	({
+		type,
+		from,
+		trimBefore,
+		duration,
+		id,
+		displayName: id,
+		documentationLink: null,
+		parent: parentId,
+		showInTimeline,
+		timelineOrder,
+		singleChildComponent,
+		loopDisplay: undefined,
+		getStack: () => null,
+		premountDisplay,
+		postmountDisplay,
+		controls: {
+			schema,
+			runtimeValues: makeRuntimeValueStore(currentRuntimeValueDotNotation),
+			overrideId,
+			supportsEffects: true,
+			componentIdentity,
+			componentName: '<Sequence>',
+		},
+		marker: null,
+		refForOutline,
+		isInsideSeries,
+		effects,
+		effectRuntimeValues: null,
+		sequencePlaybackRate,
+		frozenFrame: null,
+		startMediaFrom,
+	}) as TSequence;
+
+const makeDurationPropStatuses = (
+	nodePaths: readonly SequencePropsSubscriptionKey[],
+): PropStatuses => {
+	const propStatuses: PropStatuses = {};
+	for (const nodePath of nodePaths) {
+		propStatuses[Internals.makeSequencePropsSubscriptionKey(nodePath)] = {
+			durationDependentKeyframes: null,
+			effectsSource: 'editable',
+			canUpdate: true,
+			props: {
+				durationInFrames: {
+					status: 'static',
+					keyframeDisplayOffsetAdjustment: null,
+					codeValue: 100,
+				},
+			},
+			effects: [],
+		};
+	}
+
+	return propStatuses;
+};
+
+const makeLeftEdgePropStatuses = (
+	nodePaths: readonly SequencePropsSubscriptionKey[],
+	includeTrimBefore = false,
+	includeTimelineRange = true,
+	durationInFramesCodeValues: readonly (number | undefined)[] | null = null,
+): PropStatuses => {
+	const propStatuses: PropStatuses = {};
+	for (const [index, nodePath] of nodePaths.entries()) {
+		propStatuses[Internals.makeSequencePropsSubscriptionKey(nodePath)] = {
+			durationDependentKeyframes: null,
+			effectsSource: 'editable',
+			canUpdate: true,
+			props: {
+				...(includeTimelineRange
+					? {
+							durationInFrames: {
+								status: 'static' as const,
+								keyframeDisplayOffsetAdjustment: null,
+								codeValue: durationInFramesCodeValues?.[index],
+							},
+							from: {
+								status: 'static' as const,
+								keyframeDisplayOffsetAdjustment: null,
+								codeValue: 0,
+							},
+						}
+					: {}),
+				...(includeTrimBefore
+					? {
+							trimBefore: {
+								status: 'static' as const,
+								keyframeDisplayOffsetAdjustment: null,
+								codeValue: 0,
+							},
+						}
+					: {}),
+			},
+			effects: [],
+		};
+	}
+
+	return propStatuses;
+};
+
+const deleteKeyframes = (
+	action: Omit<
+		Parameters<typeof callDeleteKeyframes>[0],
+		'setters' | 'getSnapshot'
+	>,
+) =>
+	callDeleteKeyframes({
+		...action,
+		setters: {
+			setPropStatuses: () => undefined,
+			setPropStatusesBatch: () => undefined,
+			updateDragOverrides: () => undefined,
+			updateDragOverridesBatch: () => undefined,
+			updateEffectDragOverridesBatch: () => undefined,
+		},
+		getSnapshot: () => null,
+	});
+
+test('timeline marquee rectangle intersection detects overlapping targets', () => {
+	expect(
+		timelineMarqueeRectsIntersect(
+			{left: 0, top: 0, right: 10, bottom: 10},
+			{left: 5, top: 5, right: 15, bottom: 15},
+		),
+	).toBe(true);
+	expect(
+		timelineMarqueeRectsIntersect(
+			{left: 0, top: 0, right: 10, bottom: 10},
+			{left: 11, top: 0, right: 20, bottom: 10},
+		),
+	).toBe(false);
+});
+
+test('Timeline skips prop subscriptions for hidden timeline sequences', () => {
+	const schema = {} satisfies InteractivitySchema;
+	const visibleSequence = {
+		...makeTimelineSequence({schema}),
+		getStack: () => 'stack',
+	};
+	const hiddenSequence = {
+		...visibleSequence,
+		showInTimeline: false,
+	};
+
+	expect(shouldSubscribeToSequenceProps(visibleSequence, true)).toBe(true);
+	expect(shouldSubscribeToSequenceProps(hiddenSequence, true)).toBe(false);
+});
+
+test('timeline marquee points are clamped to the track bounds', () => {
+	expect(
+		getClampedTimelineMarqueePoint({
+			bounds: {left: 10, top: 20, right: 100, bottom: 200},
+			x: 5,
+			y: 250,
+		}),
+	).toEqual({x: 10, y: 200});
+	expect(
+		getClampedTimelineMarqueePoint({
+			bounds: {left: 10, top: 20, right: 100, bottom: 200},
+			x: 80,
+			y: 60,
+		}),
+	).toEqual({x: 80, y: 60});
+});
+
+test('timeline marquee locks to sequences after capturing a sequence first', () => {
+	const firstSequence = makeNodePathInfo(['body', 0], []);
+	const keyframe = makeNodePathInfo(['body', 1], ['controls', 'opacity']);
+	const secondSequence = makeNodePathInfo(['body', 2], []);
+
+	const result = getTimelineMarqueeSelection({
+		lockedSelectionKind: null,
+		marqueeRect: {left: 0, top: 0, right: 100, bottom: 100},
+		candidates: [
+			{
+				item: {type: 'sequence', nodePathInfo: firstSequence},
+				rect: {left: 0, top: 0, right: 10, bottom: 10},
+			},
+			{
+				item: {type: 'keyframe', nodePathInfo: keyframe, frame: 20},
+				rect: {left: 20, top: 0, right: 30, bottom: 10},
+			},
+			{
+				item: {type: 'sequence', nodePathInfo: secondSequence},
+				rect: {left: 40, top: 0, right: 50, bottom: 10},
+			},
+		],
+	});
+
+	expect(result.lockedSelectionKind).toBe('sequence');
+	expect(result.selectedItems).toEqual([
+		{type: 'sequence', nodePathInfo: firstSequence},
+		{type: 'sequence', nodePathInfo: secondSequence},
+	]);
+});
+
+test('timeline marquee locks to keyframes and easings after capturing a keyframe first', () => {
+	const keyframe = makeNodePathInfo(['body', 0], ['controls', 'opacity']);
+	const sequence = makeNodePathInfo(['body', 1], []);
+
+	const result = getTimelineMarqueeSelection({
+		lockedSelectionKind: null,
+		marqueeRect: {left: 0, top: 0, right: 100, bottom: 100},
+		candidates: [
+			{
+				item: {type: 'keyframe', nodePathInfo: keyframe, frame: 20},
+				rect: {left: 0, top: 0, right: 10, bottom: 10},
+			},
+			{
+				item: {type: 'sequence', nodePathInfo: sequence},
+				rect: {left: 20, top: 0, right: 30, bottom: 10},
+			},
+			{
+				item: {
+					type: 'easing',
+					nodePathInfo: keyframe,
+					fromFrame: 20,
+					toFrame: 30,
+					segmentIndex: 0,
+				},
+				rect: {left: 40, top: 0, right: 50, bottom: 10},
+			},
+			{
+				item: {type: 'keyframe', nodePathInfo: keyframe, frame: 30},
+				rect: {left: 60, top: 0, right: 70, bottom: 10},
+			},
+		],
+	});
+
+	expect(result.lockedSelectionKind).toBe('keyframes-and-easings');
+	expect(result.selectedItems).toEqual([
+		{type: 'keyframe', nodePathInfo: keyframe, frame: 20},
+		{
+			type: 'easing',
+			nodePathInfo: keyframe,
+			fromFrame: 20,
+			toFrame: 30,
+			segmentIndex: 0,
+		},
+		{type: 'keyframe', nodePathInfo: keyframe, frame: 30},
+	]);
+});
+
+test('timeline marquee selects easing only when both endpoint keyframes intersect', () => {
+	const nodePathInfo = makeNodePathInfo(['body', 0], ['controls', 'opacity']);
+	const easing = {
+		type: 'easing' as const,
+		nodePathInfo,
+		fromFrame: 20,
+		toFrame: 30,
+		segmentIndex: 0,
+	};
+	const candidates = [
+		{
+			item: {type: 'keyframe' as const, nodePathInfo, frame: 20},
+			rect: {left: 0, top: 0, right: 10, bottom: 10},
+		},
+		{
+			item: easing,
+			rect: {left: 20, top: 0, right: 80, bottom: 10},
+		},
+		{
+			item: {type: 'keyframe' as const, nodePathInfo, frame: 30},
+			rect: {left: 90, top: 0, right: 100, bottom: 10},
+		},
+	];
+
+	expect(
+		getTimelineMarqueeSelection({
+			lockedSelectionKind: null,
+			marqueeRect: {left: 20, top: 0, right: 80, bottom: 10},
+			candidates,
+		}),
+	).toEqual({lockedSelectionKind: null, selectedItems: []});
+	expect(
+		getTimelineMarqueeSelection({
+			lockedSelectionKind: null,
+			marqueeRect: {left: 0, top: 0, right: 100, bottom: 10},
+			candidates,
+		}),
+	).toEqual({
+		lockedSelectionKind: 'keyframes-and-easings',
+		selectedItems: [candidates[0].item, easing, candidates[2].item],
+	});
+});
+
+test('timeline marquee keeps its locked item kind while dragging', () => {
+	const keyframe = makeNodePathInfo(['body', 0], ['controls', 'opacity']);
+	const sequence = makeNodePathInfo(['body', 1], []);
+
+	const result = getTimelineMarqueeSelection({
+		lockedSelectionKind: 'keyframes-and-easings',
+		marqueeRect: {left: 0, top: 0, right: 100, bottom: 100},
+		candidates: [
+			{
+				item: {type: 'sequence', nodePathInfo: sequence},
+				rect: {left: 0, top: 0, right: 10, bottom: 10},
+			},
+			{
+				item: {type: 'keyframe', nodePathInfo: keyframe, frame: 20},
+				rect: {left: 20, top: 0, right: 30, bottom: 10},
+			},
+		],
+	});
+
+	expect(result.lockedSelectionKind).toBe('keyframes-and-easings');
+	expect(result.selectedItems).toEqual([
+		{type: 'keyframe', nodePathInfo: keyframe, frame: 20},
+	]);
+});
+
+test('timeline marquee can choose a new item kind after the locked kind selects nothing', () => {
+	const keyframe = makeNodePathInfo(['body', 0], ['controls', 'opacity']);
+	const sequence = makeNodePathInfo(['body', 1], []);
+
+	const result = getTimelineMarqueeSelection({
+		lockedSelectionKind: 'sequence',
+		marqueeRect: {left: 0, top: 0, right: 100, bottom: 100},
+		candidates: [
+			{
+				item: {type: 'keyframe', nodePathInfo: keyframe, frame: 20},
+				rect: {left: 20, top: 0, right: 30, bottom: 10},
+			},
+			{
+				item: {type: 'sequence', nodePathInfo: sequence},
+				rect: {left: 120, top: 0, right: 130, bottom: 10},
+			},
+		],
+	});
+
+	expect(result.lockedSelectionKind).toBe('keyframes-and-easings');
+	expect(result.selectedItems).toEqual([
+		{type: 'keyframe', nodePathInfo: keyframe, frame: 20},
+	]);
+});
+
+test('timeline marquee clears its item kind when no target is selected', () => {
+	const sequence = makeNodePathInfo(['body', 0], []);
+
+	const result = getTimelineMarqueeSelection({
+		lockedSelectionKind: 'sequence',
+		marqueeRect: {left: 0, top: 0, right: 100, bottom: 100},
+		candidates: [
+			{
+				item: {type: 'sequence', nodePathInfo: sequence},
+				rect: {left: 120, top: 0, right: 130, bottom: 10},
+			},
+		],
+	});
+
+	expect(result.lockedSelectionKind).toBe(null);
+	expect(result.selectedItems).toEqual([]);
+});
+
+test('timeline marquee can extend a keyframe selection', () => {
+	const nodePathInfo = makeNodePathInfo(
+		['body', 0],
+		['controls', 'style.opacity'],
+	);
+	const selectedKeyframe = {
+		type: 'keyframe' as const,
+		nodePathInfo,
+		frame: 10,
+	};
+	const newlySelectedKeyframe = {
+		type: 'keyframe' as const,
+		nodePathInfo,
+		frame: 20,
+	};
+
+	expect(
+		extendTimelineMarqueeSelection({
+			currentSelection: [selectedKeyframe],
+			marqueeSelection: [newlySelectedKeyframe],
+		}),
+	).toEqual([selectedKeyframe, newlySelectedKeyframe]);
+});
+
+test('extending a timeline marquee preserves the selection until it intersects an item', () => {
+	const nodePathInfo = makeNodePathInfo(
+		['body', 0],
+		['controls', 'style.opacity'],
+	);
+	const selectedKeyframe = {
+		type: 'keyframe' as const,
+		nodePathInfo,
+		frame: 10,
+	};
+
+	expect(
+		extendTimelineMarqueeSelection({
+			currentSelection: [selectedKeyframe],
+			marqueeSelection: [],
+		}),
+	).toEqual([selectedKeyframe]);
+});
+
+test('extending a timeline marquee removes duplicate selections', () => {
+	const nodePathInfo = makeNodePathInfo(
+		['body', 0],
+		['controls', 'style.opacity'],
+	);
+	const selectedKeyframe = {
+		type: 'keyframe' as const,
+		nodePathInfo,
+		frame: 10,
+	};
+
+	expect(
+		extendTimelineMarqueeSelection({
+			currentSelection: [selectedKeyframe],
+			marqueeSelection: [selectedKeyframe],
+		}),
+	).toEqual([selectedKeyframe]);
+});
+
+test('keyframe diamond target resolution uses all selected prop rows when clicked row is selected', () => {
+	const opacity = makeNodePathInfo(['body', 0], ['controls', 'style.opacity']);
+	const rotate = makeNodePathInfo(['body', 0], ['controls', 'style.rotate']);
+
+	expect(
+		getSelectedKeyframeControlNodePathInfos({
+			clickedNodePathInfo: opacity,
+			selectedItems: [
+				{type: 'sequence-prop', nodePathInfo: opacity, key: 'style.opacity'},
+				{type: 'sequence-prop', nodePathInfo: rotate, key: 'style.rotate'},
+			],
+		}),
+	).toEqual([opacity, rotate]);
+});
+
+test('keyframe diamond target resolution falls back to clicked row when it is not selected', () => {
+	const opacity = makeNodePathInfo(['body', 0], ['controls', 'style.opacity']);
+	const rotate = makeNodePathInfo(['body', 0], ['controls', 'style.rotate']);
+
+	expect(
+		getSelectedKeyframeControlNodePathInfos({
+			clickedNodePathInfo: opacity,
+			selectedItems: [
+				{type: 'sequence-prop', nodePathInfo: rotate, key: 'style.rotate'},
+			],
+		}),
+	).toEqual([opacity]);
+});
+
+test('keyframes are not pasted while a layer is still being saved, but onto an effect that was added', () => {
+	const nodePathInfo = makeNodePathInfo(['body', 'being-saved'], []);
+	const nodePath = nodePathInfo.sequenceSubscriptionKey;
+	const amount = {type: 'number', default: 1, hiddenFromList: false} as const;
+	const definition = {
+		type: 'test/brightness',
+		label: 'Brightness',
+		documentationLink: null,
+		backend: '2d',
+		calculateKey: () => 'brightness',
+		setup: () => null,
+		apply: () => undefined,
+		cleanup: () => undefined,
+		schema: {amount},
+		validateParams: () => undefined,
+	} satisfies EffectDefinition<unknown>;
+	const operation = Internals.OptimisticEffects.begin({
+		nodePath,
+		definitions: [],
+		action: {type: 'add', definition, descriptor: null, index: null},
+	});
+	setPendingEffectStatus(operation.addedIds[0], {
+		name: 'brightness',
+		importPath: '@remotion/effects/brightness',
+		params: {amount: 2},
+	});
+	const {tracks} = EditorInternals.createTimelineCalculator()({
+		sequences: [makeTimelineSequence({schema: {opacity: amount}})],
+		overrideIdsToNodePaths: {override: nodePath},
+	});
+	const getTarget = (
+		selection: TimelineSelection,
+		propStatuses: PropStatuses,
+	) =>
+		getTimelinePaste({
+			selectedItems: [selection],
+			text: JSON.stringify({
+				type: 'keyframe',
+				version: 1,
+				remotionClipboard: 'keyframe',
+				fieldType: 'number',
+				field: null,
+				keyframes: [
+					{frameOffset: 0, value: 0.4},
+					{frameOffset: 20, value: 0.8},
+				],
+				easing: [{type: 'linear'}],
+			}),
+			html: '',
+			playheadFrame: 0,
+			layers: tracks,
+			getSourceStatus: (options) =>
+				getClipboardSourceStatus({...options, propStatuses}),
+		});
+
+	expect(
+		getTarget({type: 'sequence-prop', nodePathInfo, key: 'opacity'}, {}),
+	).toEqual({canPaste: false, type: 'keyframes', reason: 'source-unknown'});
+	expect(
+		getTarget(
+			{type: 'sequence-effect-prop', nodePathInfo, i: 0, key: 'amount'},
+			{},
+		),
+	).toMatchObject({
+		canPaste: true,
+		changes: [{effectIndex: 0, key: 'amount', schema: {amount}}],
+	});
+
+	const easing = {
+		type: 'easing',
+		fromFrame: 0,
+		toFrame: 10,
+		segmentIndex: 0,
+	} as const;
+	const copyEasing = (auxiliaryKeys: string[]) =>
+		getTimelineCopy({
+			selectedItems: [
+				{...easing, nodePathInfo: {...nodePathInfo, auxiliaryKeys}},
+			],
+			layers: tracks,
+			getSourceStatus: (options) =>
+				getClipboardSourceStatus({...options, propStatuses: {}}),
+		});
+	expect(copyEasing(['controls', 'opacity'])).toEqual({
+		canCopy: false,
+		type: 'easing',
+		reason: 'source-unknown',
+	});
+	expect(copyEasing(['effects', '0', 'amount'])).toEqual({
+		canCopy: false,
+		type: 'easing',
+		reason: 'not-copyable',
+	});
+});
+
+const makeOpacityEasingFixture = () => {
+	const calculate = EditorInternals.createTimelineCalculator();
+	const nodePathInfo = makeNodePathInfo(['body', 0], ['controls', 'opacity']);
+	const nodePath = nodePathInfo.sequenceSubscriptionKey;
+	const schema = {
+		opacity: {type: 'number', default: 1, hiddenFromList: false},
+	} satisfies InteractivitySchema;
+	const propStatuses = {
+		[Internals.makeSequencePropsSubscriptionKey(nodePath)]: {
+			durationDependentKeyframes: null,
+			effectsSource: 'editable',
+			canUpdate: true,
+			props: {
+				opacity: {
+					status: 'keyframed',
+					keyframeSyntax: 'expression',
+					keyframeDisplayOffsetAdjustment: null,
+					interpolationFunction: 'interpolate',
+					keyframes: [
+						{frame: 0, value: 0},
+						{frame: 50, value: 1},
+						{frame: 100, value: 0},
+					],
+					easing: [{type: 'linear'}, {type: 'linear'}],
+					clamping: {left: 'clamp', right: 'clamp'},
+					posterize: undefined,
+					output: undefined,
+					outputType: null,
+				},
+			},
+			effects: [],
+		},
+	} satisfies PropStatuses;
+	const {tracks} = calculate({
+		sequences: [makeTimelineSequence({schema})],
+		overrideIdsToNodePaths: {override: nodePath},
+	});
+	const select = (segmentIndex: number) =>
+		({
+			type: 'easing',
+			nodePathInfo,
+			fromFrame: segmentIndex * 50,
+			toFrame: segmentIndex * 50 + 50,
+			segmentIndex,
+		}) as const;
+	return {tracks, propStatuses, select};
+};
+
+test('pasting a copied easing updates every selected easing', async () => {
+	const {tracks, propStatuses, select} = makeOpacityEasingFixture();
+	const easing = {type: 'bezier', x1: 0.42, y1: 0, x2: 1, y2: 1} as const;
+	const pasted = parseEasingClipboardDataResult(
+		JSON.stringify({
+			type: 'easing',
+			version: 1,
+			remotionClipboard: 'easing',
+			easing,
+		}),
+	);
+	expect(pasted).toEqual({
+		status: 'valid',
+		data: {type: 'easing', version: 1, remotionClipboard: 'easing', easing},
+	});
+
+	const updates = getSelectedEasingUpdates({
+		selections: getEasingSelections([select(1), select(0)]),
+		tracks,
+		propStatuses,
+	});
+	expect(
+		updates.map(({type, fieldKey, segmentIndex, currentEasing}) => ({
+			type,
+			fieldKey,
+			segmentIndex,
+			currentEasing,
+		})),
+	).toEqual([
+		{
+			type: 'sequence',
+			fieldKey: 'opacity',
+			segmentIndex: 1,
+			currentEasing: {type: 'linear'},
+		},
+		{
+			type: 'sequence',
+			fieldKey: 'opacity',
+			segmentIndex: 0,
+			currentEasing: {type: 'linear'},
+		},
+	]);
+	expect(
+		updates.map((update) => {
+			const value = makeEasingDragOverride({update, easing});
+			return value?.type === 'keyframed' ? value.status.easing : null;
+		}),
+	).toEqual([
+		[{type: 'linear'}, easing],
+		[easing, {type: 'linear'}],
+	]);
+
+	const previousOperations = window.remotion_browserStudio;
+	const requests: BatchUpdateKeyframeSettingsRequest[] = [];
+	window.remotion_browserStudio = makeBrowserStudioOperations({
+		keyframes: {
+			...makeBrowserStudioOperations({}).keyframes,
+			batchUpdateKeyframeSettings: (request) => {
+				requests.push(request);
+				return Promise.resolve({success: true, results: []});
+			},
+		},
+	});
+	try {
+		await updateSelectedTimelineEasings({
+			updates,
+			setters: {
+				setPropStatuses: () => undefined,
+				setPropStatusesBatch: () => undefined,
+				updateDragOverrides: () => undefined,
+				updateDragOverridesBatch: () => undefined,
+				updateEffectDragOverridesBatch: () => undefined,
+			},
+			getSnapshot: (key) => (key === null ? null : (propStatuses[key] ?? null)),
+			clientId: 'test',
+			easing: pasted.status === 'valid' ? pasted.data.easing : easing,
+		});
+	} finally {
+		window.remotion_browserStudio = previousOperations;
+	}
+
+	expect(
+		requests.map((request) =>
+			request.sequenceKeyframes.map(({key, settings}) => ({key, settings})),
+		),
+	).toEqual([
+		[
+			{key: 'opacity', settings: {type: 'easing', segmentIndex: 1, easing}},
+			{key: 'opacity', settings: {type: 'easing', segmentIndex: 0, easing}},
+		],
+	]);
+});
+
+test('a stale easing selection whose segment is gone is skipped and sends nothing', () => {
+	const {tracks, propStatuses, select} = makeOpacityEasingFixture();
+	expect(
+		getSelectedEasingUpdate({
+			selection: select(2),
+			tracks,
+			propStatuses,
+		}),
+	).toBeNull();
+
+	const updates = getSelectedEasingUpdates({
+		selections: [select(2), select(1)],
+		tracks,
+		propStatuses,
+	});
+	expect(updates.map((update) => update.segmentIndex)).toEqual([1]);
+	const copy = (segmentIndex: number) =>
+		getTimelineCopy({
+			selectedItems: [select(segmentIndex)],
+			layers: tracks,
+			getSourceStatus: (options) =>
+				getClipboardSourceStatus({...options, propStatuses}),
+		});
+	expect(copy(2)).toMatchObject({reason: 'segment-not-found'});
+	expect(copy(1)).toMatchObject({canCopy: true, type: 'easing'});
+	expect(
+		makeEasingDragOverride({
+			update: {...updates[0], segmentIndex: 2},
+			easing: {type: 'linear'},
+		}),
+	).toBeNull();
+
+	expect(
+		updateSelectedTimelineEasings({
+			updates: getSelectedEasingUpdates({
+				selections: [select(2)],
+				tracks,
+				propStatuses,
+			}),
+			setters: {
+				setPropStatuses: () => undefined,
+				setPropStatusesBatch: () => undefined,
+				updateDragOverrides: () => undefined,
+				updateDragOverridesBatch: () => undefined,
+				updateEffectDragOverridesBatch: () => undefined,
+			},
+			getSnapshot: () => null,
+			clientId: 'test',
+			easing: {type: 'linear'},
+		}),
+	).toBeNull();
+});
+
+test('Media duration drag limits account for a negative from', () => {
+	const common = {
+		cascadedStart: -192,
+		displayDurationInFrames: 108,
+		displayStart: 0,
+		explicitDurationInFrames: 300,
+		naturalMediaDuration: 33,
+		timelineDurationInFrames: 1000,
+	};
+
+	expect(
+		getTimelineSequenceMediaDurationDragLimits({
+			...common,
+			// <Video> keeps displaying its last frame.
+			effectiveMaxMediaDuration: null,
+		}),
+	).toEqual({initialDuration: 300, maximumDuration: 225});
+	expect(
+		getTimelineSequenceMediaDurationDragLimits({
+			...common,
+			// Audio and OffthreadVideo stop at the asset end.
+			effectiveMaxMediaDuration: 33,
+		}),
+	).toEqual({initialDuration: 300, maximumDuration: 225});
+});
+
+test('Implicit media can be shortened once its edge reaches the asset end', () => {
+	const common = {
+		cascadedStart: -34,
+		displayDurationInFrames: 266,
+		displayStart: 0,
+		effectiveMaxMediaDuration: null,
+		explicitDurationInFrames: null,
+		timelineDurationInFrames: 300,
+	};
+
+	expect(
+		getTimelineSequenceMediaDurationDragLimits({
+			...common,
+			// The video holds its last frame until the composition ends.
+			naturalMediaDuration: 220,
+		}),
+	).toEqual({initialDuration: 300, maximumDuration: 254});
+	expect(
+		getTimelineSequenceMediaDurationDragLimits({
+			...common,
+			// The composition ends before the source video does.
+			naturalMediaDuration: 400,
+		}),
+	).toEqual({initialDuration: 300, maximumDuration: 434});
+});
+
+test('Timeline duration drag supports interactive cascading sequence rows', () => {
+	const baseSequence = makeTimelineSequence({
+		schema: Internals.baseSchema,
+		duration: 78,
+	});
+	const seriesSequence = {
+		...baseSequence,
+		isInsideSeries: true,
+		controls: {
+			...baseSequence.controls!,
+			componentIdentity: 'dev.remotion.remotion.Series.Sequence',
+		},
+	} satisfies TSequence;
+
+	expect(isTimelineSequenceDurationDraggable(seriesSequence)).toBe(true);
+	expect(isCascadingSequence(seriesSequence)).toBe(true);
+	expect(isTimelineSequenceLeftEdgeDraggable(seriesSequence)).toBe(true);
+
+	const transitionSeriesSequence = {
+		...baseSequence,
+		isInsideSeries: true,
+		controls: {
+			...baseSequence.controls!,
+			componentIdentity: 'dev.remotion.transitions.TransitionSeries.Sequence',
+		},
+	} satisfies TSequence;
+
+	expect(isTimelineSequenceDurationDraggable(transitionSeriesSequence)).toBe(
+		true,
+	);
+	expect(isCascadingSequence(transitionSeriesSequence)).toBe(true);
+	expect(isTimelineSequenceLeftEdgeDraggable(transitionSeriesSequence)).toBe(
+		true,
+	);
+});
+
+test('TransitionSeries.Sequence resize clamps to adjacent transition durations', () => {
+	const calculate = EditorInternals.createTimelineCalculator();
+	const schema = {} satisfies InteractivitySchema;
+	const firstNodePathInfo = makeNodePathInfo(['body', 0], []);
+	const nodePathInfo = makeNodePathInfo(['body', 2], []);
+	const transitionSeriesSequence = (
+		id: string,
+		duration: number,
+		overrideId: string,
+		timelineOrder: number,
+	) =>
+		makeTimelineSequence({
+			schema,
+			id,
+			overrideId,
+			duration,
+			componentIdentity: 'dev.remotion.transitions.TransitionSeries.Sequence',
+			isInsideSeries: true,
+			timelineOrder,
+		});
+	const transition = (id: string, duration: number, timelineOrder: number) =>
+		makeTimelineSequence({
+			schema: {},
+			id,
+			duration,
+			componentIdentity: 'dev.remotion.transitions.TransitionSeries.Transition',
+			isInsideSeries: true,
+			timelineOrder,
+		});
+	const sequences = [
+		transition('previous-transition', 8, 1),
+		transitionSeriesSequence('first', 30, 'first', 0),
+		transitionSeriesSequence('target', 40, 'target', 2),
+		transitionSeriesSequence('last', 30, 'last', 4),
+		transition('next-transition', 12, 3),
+	];
+	const propStatuses = makeLeftEdgePropStatuses(
+		[
+			firstNodePathInfo.sequenceSubscriptionKey,
+			nodePathInfo.sequenceSubscriptionKey,
+		],
+		true,
+	);
+	const overrideIdsToNodePaths = {
+		first: firstNodePathInfo.sequenceSubscriptionKey,
+		target: nodePathInfo.sequenceSubscriptionKey,
+	};
+	const selectedItems = [{type: 'sequence' as const, nodePathInfo}];
+	const durationTargets = getTimelineSequenceDurationDragTargets({
+		draggedNodePathInfo: nodePathInfo,
+		draggedSequenceMediaDurationDragLimits: null,
+		selectedSequenceMediaDurationDragLimits: null,
+		selectedItems,
+		sequences,
+		tracks: calculate({
+			sequences,
+			overrideIdsToNodePaths,
+		}).tracks,
+		propStatuses,
+		timelineDurationInFrames: 1000,
+		getMediaDurationInSeconds: () => null,
+	});
+
+	expect(durationTargets?.[0].minimumDuration).toBe(12);
+	const trim = getTimelineLayerTrim({
+		edge: 'end',
+		layers: calculate({
+			sequences,
+			overrideIdsToNodePaths,
+		}).tracks,
+		sequences,
+		draggedNodePathInfo: nodePathInfo,
+		selectedItems,
+		compositionDurationInFrames: 1000,
+		getSourceStatus: ({nodePathInfo: info}) => {
+			const status =
+				propStatuses[
+					Internals.makeSequencePropsSubscriptionKey(
+						info.sequenceSubscriptionKey,
+					)
+				];
+			return status?.canUpdate ? status : null;
+		},
+		getMediaDurationInSeconds: () => null,
+		getMediaDurationDragLimits: () => null,
+	});
+	if (!trim.canTrim) throw new Error(`Expected a trim, got ${trim.reason}`);
+	expect(trim.getResult({delta: -100}).propChanges[0].value).toBe(12);
+	expect(trim.getResult({delta: -100}).limitReasons).toEqual([
+		'transition-limit',
+	]);
+
+	const leftEdgeTargets = getTimelineSequenceLeftEdgeDragTargets({
+		draggedNodePathInfo: nodePathInfo,
+		selectedItems,
+		sequences,
+		tracks: calculate({
+			sequences,
+			overrideIdsToNodePaths,
+		}).tracks,
+		propStatuses,
+	});
+
+	expect(leftEdgeTargets?.[0].ripplePrevious?.minimumDuration).toBe(8);
+	expect(
+		getTimelineSequenceLeftEdgeDragChanges({
+			targets: leftEdgeTargets ?? [],
+			deltaFrames: -100,
+		}).map((change) => [change.fieldKey, change.value]),
+	).toEqual([['durationInFrames', 8]]);
+});
+
+const getRollChanges = ({
+	sequences,
+	overrideIdsToNodePaths,
+	dragged,
+	draggedTrimBefore,
+	deltaFrames,
+}: {
+	sequences: TSequence[];
+	overrideIdsToNodePaths: Record<string, SequencePropsSubscriptionKey>;
+	dragged: SequenceNodePathInfo;
+	draggedTrimBefore: number;
+	deltaFrames: number;
+}) => {
+	const propStatuses = makeLeftEdgePropStatuses(
+		Object.values(overrideIdsToNodePaths),
+		true,
+	);
+	const draggedStatus =
+		propStatuses[
+			Internals.makeSequencePropsSubscriptionKey(
+				dragged.sequenceSubscriptionKey,
+			)
+		];
+	if (!draggedStatus?.canUpdate) throw new Error('Expected a status');
+	draggedStatus.props.trimBefore = {
+		status: 'static',
+		keyframeDisplayOffsetAdjustment: null,
+		codeValue: draggedTrimBefore,
+	};
+	const targets = getTimelineSequenceRollingEditTargets({
+		draggedNodePathInfo: dragged,
+		sequences,
+		tracks: EditorInternals.createTimelineCalculator()({
+			sequences,
+			overrideIdsToNodePaths,
+		}).tracks,
+		propStatuses,
+		timelineDurationInFrames: 1000,
+		mediaDurationDragLimits: null,
+	});
+	if (!targets) throw new Error('Expected a roll');
+	return getTimelineSequenceLeftEdgeDragChanges({targets, deltaFrames}).map(
+		(change) => [change.nodePath.nodePath, change.fieldKey, change.value],
+	);
+};
+
+test('A roll between two Series.Sequence clips moves the cut and the source of the second clip', () => {
+	const firstNodePathInfo = makeNodePathInfo(['body', 0], []);
+	const secondNodePathInfo = makeNodePathInfo(['body', 1], []);
+	const seriesSequence = (
+		id: string,
+		from: number,
+		duration: number,
+		timelineOrder: number,
+	) =>
+		makeTimelineSequence({
+			schema: Internals.sequenceSchema,
+			id,
+			overrideId: id,
+			from,
+			duration,
+			componentIdentity: 'dev.remotion.remotion.Series.Sequence',
+			isInsideSeries: true,
+			timelineOrder,
+			currentRuntimeValueDotNotation: id === 'second' ? {trimBefore: 20} : {},
+		});
+	const rollBy = (deltaFrames: number) =>
+		getRollChanges({
+			sequences: [
+				seriesSequence('first', 0, 30, 0),
+				seriesSequence('second', 30, 40, 1),
+			],
+			overrideIdsToNodePaths: {
+				first: firstNodePathInfo.sequenceSubscriptionKey,
+				second: secondNodePathInfo.sequenceSubscriptionKey,
+			},
+			dragged: secondNodePathInfo,
+			draggedTrimBefore: 20,
+			deltaFrames,
+		});
+
+	expect(rollBy(10)).toEqual([
+		[['body', 0], 'durationInFrames', 40],
+		[['body', 1], 'durationInFrames', 30],
+		[['body', 1], 'trimBefore', 30],
+	]);
+	expect(rollBy(-100)).toEqual([
+		[['body', 0], 'durationInFrames', 10],
+		[['body', 1], 'durationInFrames', 60],
+		[['body', 1], 'trimBefore', 0],
+	]);
+	expect(rollBy(100)).toEqual([
+		[['body', 0], 'durationInFrames', 69],
+		[['body', 1], 'durationInFrames', 1],
+		[['body', 1], 'trimBefore', 59],
+	]);
+});
+
+test('A roll between two clips of a Track moves both edges by the same delta', () => {
+	const leftNodePathInfo = makeNodePathInfo(['body', 0, 'children', 0], []);
+	const rightNodePathInfo = makeNodePathInfo(['body', 0, 'children', 1], []);
+	const track = makeTimelineSequence({
+		schema: {},
+		id: 'track',
+		overrideId: 'track',
+		duration: 400,
+		componentIdentity: 'dev.remotion.remotion.Track',
+	});
+	track.timelineTrack = {
+		id: track.id,
+		role: 'track',
+		name: 'Track',
+		seriesOffset: null,
+	};
+	const clip = (id: string, from: number, duration: number) => {
+		const sequence = makeTimelineSequence({
+			schema: {},
+			id,
+			overrideId: id,
+			parentId: track.id,
+			from,
+			duration,
+			trimBefore: id === 'right' ? 50 : null,
+		});
+		sequence.timelineTrack = {
+			id: track.id,
+			role: 'clip',
+			name: 'Track',
+			seriesOffset: null,
+		};
+		return sequence;
+	};
+
+	const rollBy = (deltaFrames: number) =>
+		getRollChanges({
+			sequences: [track, clip('left', 0, 30), clip('right', 30, 40)],
+			overrideIdsToNodePaths: {
+				left: leftNodePathInfo.sequenceSubscriptionKey,
+				right: rightNodePathInfo.sequenceSubscriptionKey,
+			},
+			dragged: rightNodePathInfo,
+			draggedTrimBefore: 50,
+			deltaFrames,
+		});
+
+	expect(rollBy(10)).toEqual([
+		[['body', 0, 'children', 0], 'durationInFrames', 40],
+		[['body', 0, 'children', 1], 'from', 40],
+		[['body', 0, 'children', 1], 'durationInFrames', 30],
+		[['body', 0, 'children', 1], 'trimBefore', 60],
+	]);
+	expect(rollBy(-100)).toEqual([
+		[['body', 0, 'children', 0], 'durationInFrames', 1],
+		[['body', 0, 'children', 1], 'from', 1],
+		[['body', 0, 'children', 1], 'durationInFrames', 69],
+		[['body', 0, 'children', 1], 'trimBefore', 21],
+	]);
+});
+
+test('Timeline colors use the Studio palette', () => {
+	expect(TIMELINE_BACKGROUND).toBe(
+		'var(--remotion-studio-timeline-background-color)',
+	);
+	expect(TIMELINE_TICKS_BACKGROUND).not.toBe(TIMELINE_BACKGROUND);
+});
+
+test('Timeline hover highlight is weaker than selection', () => {
+	expect(
+		getTimelineRowHighlightBackground({
+			showSelectedBackground: true,
+			selected: false,
+			containsSelection: false,
+			hovered: true,
+			selectedBackground: TIMELINE_SELECTED_BACKGROUND,
+		}),
+	).toBe(TIMELINE_HOVER_BACKGROUND);
+	expect(
+		getTimelineRowHighlightBackground({
+			showSelectedBackground: true,
+			selected: true,
+			containsSelection: false,
+			hovered: true,
+			selectedBackground: TIMELINE_SELECTED_BACKGROUND,
+		}),
+	).toBe(TIMELINE_SELECTED_BACKGROUND);
+	expect(
+		getTimelineRowHighlightBackground({
+			showSelectedBackground: true,
+			selected: true,
+			containsSelection: false,
+			hovered: false,
+			selectedBackground: TIMELINE_EXPANDED_SELECTED_BACKGROUND,
+		}),
+	).toBe(TIMELINE_EXPANDED_SELECTED_BACKGROUND);
+});
+
+test('Timeline outlines visibility is enabled by default and persisted', () => {
+	withMockLocalStorage(() => {
+		expect(loadEditorShowOutlinesOption()).toBe(true);
+
+		persistEditorShowOutlinesOption(false);
+		expect(loadEditorShowOutlinesOption()).toBe(false);
+
+		persistEditorShowOutlinesOption(true);
+		expect(loadEditorShowOutlinesOption()).toBe(true);
+	});
+});
+
+test('Canvas outline selection uses conventional modifier keys', () => {
+	expect(
+		getOutlineSelectionInteraction({
+			shiftKey: true,
+			metaKey: false,
+			ctrlKey: false,
+		}),
+	).toEqual({mode: 'range'});
+	expect(
+		getOutlineSelectionInteraction({
+			shiftKey: false,
+			metaKey: true,
+			ctrlKey: false,
+		}),
+	).toEqual({mode: 'toggle'});
+	expect(
+		getOutlineSelectionInteraction({
+			shiftKey: false,
+			metaKey: false,
+			ctrlKey: true,
+		}),
+	).toEqual({mode: 'toggle'});
+});
+
+test('Sequence double-click opens the first connected composition before its source', () => {
+	expect(
+		getSequenceDoubleClickAction({
+			button: 0,
+			canOpenSource: true,
+			numberOfConnectedCompositions: 1,
+			sequenceWasDragged: false,
+		}),
+	).toBe('open-connected-composition');
+	expect(
+		getSequenceDoubleClickAction({
+			button: 0,
+			canOpenSource: false,
+			numberOfConnectedCompositions: 1,
+			sequenceWasDragged: false,
+		}),
+	).toBe('open-connected-composition');
+	expect(
+		getSequenceDoubleClickAction({
+			button: 0,
+			canOpenSource: true,
+			numberOfConnectedCompositions: 0,
+			sequenceWasDragged: false,
+		}),
+	).toBe('open-source');
+	expect(
+		getSequenceDoubleClickAction({
+			button: 0,
+			canOpenSource: true,
+			numberOfConnectedCompositions: 2,
+			sequenceWasDragged: false,
+		}),
+	).toBe('open-connected-composition');
+	expect(
+		getSequenceDoubleClickAction({
+			button: 0,
+			canOpenSource: false,
+			numberOfConnectedCompositions: 2,
+			sequenceWasDragged: false,
+		}),
+	).toBe('open-connected-composition');
+	expect(
+		getSequenceDoubleClickAction({
+			button: 2,
+			canOpenSource: true,
+			numberOfConnectedCompositions: 1,
+			sequenceWasDragged: false,
+		}),
+	).toBeNull();
+});
+
+test('Sequence double-click does nothing when the second press dragged the sequence', () => {
+	expect(
+		getSequenceDoubleClickAction({
+			button: 0,
+			canOpenSource: true,
+			numberOfConnectedCompositions: 1,
+			sequenceWasDragged: true,
+		}),
+	).toBeNull();
+	expect(
+		getSequenceDoubleClickAction({
+			button: 0,
+			canOpenSource: true,
+			numberOfConnectedCompositions: 0,
+			sequenceWasDragged: true,
+		}),
+	).toBeNull();
+});
+
+test('Connected composition double-click uses the visible sequence frame', () => {
+	const sequence = makeTimelineSequence({
+		schema: Internals.baseSchema,
+		from: 20,
+		duration: 40,
+	});
+
+	expect(
+		getConnectedCompositionFrame({
+			timelinePosition: 35,
+			sequence,
+			sequenceFrameOffset: 5,
+		}),
+	).toBe(20);
+	expect(
+		getConnectedCompositionFrame({
+			timelinePosition: 19,
+			sequence,
+			sequenceFrameOffset: 5,
+		}),
+	).toBeNull();
+	expect(
+		getConnectedCompositionFrame({
+			timelinePosition: 60,
+			sequence,
+			sequenceFrameOffset: 5,
+		}),
+	).toBeNull();
+});
+
+test('Connected composition double-click respects frozen frames', () => {
+	const sequence = {
+		...makeTimelineSequence({
+			schema: Internals.baseSchema,
+			from: 20,
+			duration: 40,
+		}),
+		frozenFrame: 12,
+	} satisfies TSequence;
+
+	expect(
+		getConnectedCompositionFrame({
+			timelinePosition: 35,
+			sequence,
+			sequenceFrameOffset: 5,
+		}),
+	).toBe(12);
+});
+
+test('Canvas outline rendering preserves unconstrained outline order', () => {
+	const makeOutline = (key: string): SelectedOutline => ({
+		key,
+		effectGeometry: null,
+		dimensions: null,
+		uncroppedPoints: null,
+		path: null,
+		points: [
+			{x: 0, y: 0},
+			{x: 10, y: 0},
+			{x: 10, y: 10},
+			{x: 0, y: 10},
+		],
+	});
+	const makeTarget = (selected: boolean): SelectedOutlineTarget =>
+		({selected}) as SelectedOutlineTarget;
+
+	const orderedOutlines = orderOutlinesForRendering({
+		outlines: [
+			makeOutline('parent'),
+			makeOutline('child'),
+			makeOutline('sibling'),
+		],
+		sequences: [],
+		targetsByKey: new Map([
+			['parent', makeTarget(true)],
+			['child', makeTarget(false)],
+			['sibling', makeTarget(false)],
+		]),
+	});
+
+	expect(orderedOutlines.map((outline) => outline.key)).toEqual([
+		'parent',
+		'child',
+		'sibling',
+	]);
+});
+
+const makeTestOutline = ({
+	key,
+	left,
+	top,
+	width,
+	height,
+}: {
+	readonly key: string;
+	readonly left: number;
+	readonly top: number;
+	readonly width: number;
+	readonly height: number;
+}): SelectedOutline => ({
+	key,
+	effectGeometry: null,
+	dimensions: {width, height},
+	uncroppedPoints: null,
+	path: null,
+	points: [
+		{x: left, y: top},
+		{x: left + width, y: top},
+		{x: left + width, y: top + height},
+		{x: left, y: top + height},
+	],
+});
+
+const makeOutlineTarget = ({
+	id,
+	parent,
+	selected = false,
+}: {
+	readonly id: string;
+	readonly parent: string | null;
+	readonly selected?: boolean;
+}): SelectedOutlineTarget =>
+	({
+		selected,
+		sequence: {id, parent},
+	}) as SelectedOutlineTarget;
+
+const makeOutlineSequence = ({
+	id,
+	parent,
+}: {
+	readonly id: string;
+	readonly parent: string | null;
+}) => ({id, parent});
+
+test('Canvas outline rendering measures each disjoint hit target only once', () => {
+	let pointReads = 0;
+	const outlines = Array.from({length: 1000}, (_, index): SelectedOutline => {
+		const outline = makeTestOutline({
+			key: String(index),
+			left: (index % 40) * 20,
+			top: Math.floor(index / 40) * 20,
+			width: 10,
+			height: 10,
+		});
+		return {
+			...outline,
+			get points() {
+				pointReads++;
+				return outline.points;
+			},
+		};
+	});
+	const orderedOutlines = orderOutlinesForRendering({
+		outlines,
+		sequences: outlines.map(({key}) =>
+			makeOutlineSequence({id: key, parent: null}),
+		),
+		targetsByKey: new Map(
+			outlines.map(({key}) => [
+				key,
+				makeOutlineTarget({id: key, parent: null}),
+			]),
+		),
+	});
+
+	expect(orderedOutlines.map(({key}) => key)).toEqual(
+		outlines.map(({key}) => key),
+	);
+	expect(pointReads).toBeLessThanOrEqual(outlines.length * 32);
+});
+
+test('Canvas outline rendering preserves overlap and area tolerances', () => {
+	const sequences = [
+		makeOutlineSequence({id: 'small', parent: null}),
+		makeOutlineSequence({id: 'large', parent: null}),
+	];
+	const targetsByKey = new Map(
+		sequences.map(({id, parent}) => [id, makeOutlineTarget({id, parent})]),
+	);
+
+	for (const axis of ['left', 'top'] as const) {
+		for (const gap of [0.5, 0.51]) {
+			const outlines = [
+				makeTestOutline({
+					key: 'small',
+					left: axis === 'left' ? 20 + gap : 0,
+					top: axis === 'top' ? 20 + gap : 0,
+					width: 10,
+					height: 10,
+				}),
+				makeTestOutline({
+					key: 'large',
+					left: 0,
+					top: 0,
+					width: 20,
+					height: 20,
+				}),
+			];
+
+			expect(
+				orderOutlinesForRendering({
+					outlines,
+					sequences,
+					targetsByKey,
+				}).map(({key}) => key),
+			).toEqual(gap === 0.5 ? ['large', 'small'] : ['small', 'large']);
+		}
+	}
+
+	for (const extraWidth of [0.05, 0.051]) {
+		const outlines = [
+			makeTestOutline({
+				key: 'small',
+				left: 0,
+				top: 0,
+				width: 10,
+				height: 10,
+			}),
+			makeTestOutline({
+				key: 'large',
+				left: 0,
+				top: 0,
+				width: 10 + extraWidth,
+				height: 10,
+			}),
+		];
+
+		expect(
+			orderOutlinesForRendering({
+				outlines,
+				sequences,
+				targetsByKey,
+			}).map(({key}) => key),
+		).toEqual(extraWidth === 0.05 ? ['small', 'large'] : ['large', 'small']);
+	}
+});
+
+test('Canvas outline rendering keeps smaller nested hit targets above parents', () => {
+	const orderedOutlines = orderOutlinesForRendering({
+		outlines: [
+			makeTestOutline({
+				key: 'parent',
+				left: 0,
+				top: 0,
+				width: 100,
+				height: 100,
+			}),
+			makeTestOutline({
+				key: 'child',
+				left: 25,
+				top: 25,
+				width: 50,
+				height: 50,
+			}),
+		],
+		sequences: [
+			makeOutlineSequence({id: 'parent', parent: null}),
+			makeOutlineSequence({id: 'child', parent: 'parent'}),
+		],
+		targetsByKey: new Map([
+			['parent', makeOutlineTarget({id: 'parent', parent: null})],
+			['child', makeOutlineTarget({id: 'child', parent: 'parent'})],
+		]),
+	});
+
+	expect(orderedOutlines.map((outline) => outline.key)).toEqual([
+		'parent',
+		'child',
+	]);
+});
+
+test('Canvas outline rendering puts equal-area child hit targets below parents', () => {
+	const orderedOutlines = orderOutlinesForRendering({
+		outlines: [
+			makeTestOutline({
+				key: 'parent',
+				left: 0,
+				top: 0,
+				width: 100,
+				height: 100,
+			}),
+			makeTestOutline({
+				key: 'container',
+				left: 0,
+				top: 0,
+				width: 100,
+				height: 100,
+			}),
+			makeTestOutline({
+				key: 'label',
+				left: 25,
+				top: 25,
+				width: 50,
+				height: 50,
+			}),
+		],
+		sequences: [
+			makeOutlineSequence({id: 'parent', parent: null}),
+			makeOutlineSequence({id: 'container', parent: 'parent'}),
+			makeOutlineSequence({id: 'label', parent: 'container'}),
+		],
+		targetsByKey: new Map([
+			['parent', makeOutlineTarget({id: 'parent', parent: null})],
+			['container', makeOutlineTarget({id: 'container', parent: 'parent'})],
+			['label', makeOutlineTarget({id: 'label', parent: 'container'})],
+		]),
+	});
+
+	expect(orderedOutlines.map((outline) => outline.key)).toEqual([
+		'container',
+		'parent',
+		'label',
+	]);
+});
+
+test('Canvas outline rendering keeps equal-area children containing selection above parents', () => {
+	const outlines = [
+		makeTestOutline({
+			key: 'parent',
+			left: 0,
+			top: 0,
+			width: 100,
+			height: 100,
+		}),
+		makeTestOutline({
+			key: 'child',
+			left: 0,
+			top: 0,
+			width: 100,
+			height: 100,
+		}),
+	];
+	const sequences = [
+		makeOutlineSequence({id: 'parent', parent: null}),
+		makeOutlineSequence({id: 'child', parent: 'parent'}),
+	];
+
+	for (const selectionState of [{selected: true}, {containsSelection: true}]) {
+		const orderedOutlines = orderOutlinesForRendering({
+			outlines,
+			sequences,
+			targetsByKey: new Map([
+				['parent', makeOutlineTarget({id: 'parent', parent: null})],
+				[
+					'child',
+					{
+						...makeOutlineTarget({id: 'child', parent: 'parent'}),
+						...selectionState,
+					},
+				],
+			]),
+		});
+
+		expect(orderedOutlines.map((outline) => outline.key)).toEqual([
+			'parent',
+			'child',
+		]);
+	}
+});
+
+test('Canvas outline rendering handles transitive subpixel equivalence', () => {
+	const orderedOutlines = orderOutlinesForRendering({
+		outlines: [
+			makeTestOutline({
+				key: 'parent',
+				left: 0,
+				top: 0,
+				width: 100,
+				height: 100,
+			}),
+			makeTestOutline({
+				key: 'child',
+				left: 0.4,
+				top: 0.4,
+				width: 100,
+				height: 100,
+			}),
+			makeTestOutline({
+				key: 'grandchild',
+				left: 0.8,
+				top: 0.8,
+				width: 100,
+				height: 100,
+			}),
+		],
+		sequences: [
+			makeOutlineSequence({id: 'parent', parent: null}),
+			makeOutlineSequence({id: 'child', parent: 'parent'}),
+			makeOutlineSequence({id: 'grandchild', parent: 'child'}),
+		],
+		targetsByKey: new Map([
+			['parent', makeOutlineTarget({id: 'parent', parent: null})],
+			['child', makeOutlineTarget({id: 'child', parent: 'parent'})],
+			['grandchild', makeOutlineTarget({id: 'grandchild', parent: 'child'})],
+		]),
+	});
+
+	expect(orderedOutlines.map((outline) => outline.key)).toEqual([
+		'grandchild',
+		'child',
+		'parent',
+	]);
+});
+
+test('Canvas outline equivalence ignores polygon start vertex and winding', () => {
+	const parent = makeTestOutline({
+		key: 'parent',
+		left: 0,
+		top: 0,
+		width: 100,
+		height: 100,
+	});
+	const child: SelectedOutline = {
+		...makeTestOutline({
+			key: 'child',
+			left: 0,
+			top: 0,
+			width: 100,
+			height: 100,
+		}),
+		points: [
+			{x: 100, y: 100},
+			{x: 100, y: 0},
+			{x: 0, y: 0},
+			{x: 0, y: 100},
+		],
+	};
+	const orderedOutlines = orderOutlinesForRendering({
+		outlines: [parent, child],
+		sequences: [
+			makeOutlineSequence({id: 'parent', parent: null}),
+			makeOutlineSequence({id: 'child', parent: 'parent'}),
+		],
+		targetsByKey: new Map([
+			['parent', makeOutlineTarget({id: 'parent', parent: null})],
+			['child', makeOutlineTarget({id: 'child', parent: 'parent'})],
+		]),
+	});
+
+	expect(orderedOutlines.map((outline) => outline.key)).toEqual([
+		'child',
+		'parent',
+	]);
+});
+
+test('Canvas outline rendering keeps lower-third wrappers reachable below larger overlapping sequences', () => {
+	const orderedOutlines = orderOutlinesForRendering({
+		outlines: [
+			makeTestOutline({
+				key: 'lower-third-wrapper',
+				left: 200,
+				top: 854,
+				width: 680,
+				height: 138,
+			}),
+			makeTestOutline({
+				key: 'overlapping-keyframed-sequence',
+				left: 100,
+				top: 700,
+				width: 1000,
+				height: 400,
+			}),
+			makeTestOutline({
+				key: 'lower-third-container',
+				left: 200,
+				top: 854,
+				width: 680,
+				height: 138,
+			}),
+		],
+		sequences: [
+			makeOutlineSequence({id: 'lower-third-wrapper', parent: null}),
+			makeOutlineSequence({
+				id: 'overlapping-keyframed-sequence',
+				parent: null,
+			}),
+			makeOutlineSequence({
+				id: 'lower-third-container',
+				parent: 'lower-third-wrapper',
+			}),
+		],
+		targetsByKey: new Map([
+			[
+				'lower-third-wrapper',
+				makeOutlineTarget({id: 'lower-third-wrapper', parent: null}),
+			],
+			[
+				'overlapping-keyframed-sequence',
+				makeOutlineTarget({
+					id: 'overlapping-keyframed-sequence',
+					parent: null,
+					selected: true,
+				}),
+			],
+			[
+				'lower-third-container',
+				makeOutlineTarget({
+					id: 'lower-third-container',
+					parent: 'lower-third-wrapper',
+					selected: true,
+				}),
+			],
+		]),
+	});
+
+	expect(orderedOutlines.map((outline) => outline.key)).toEqual([
+		'overlapping-keyframed-sequence',
+		'lower-third-wrapper',
+		'lower-third-container',
+	]);
+});
+
+test('Canvas outline rendering orders equal-area children deterministically with unrelated outlines', () => {
+	const orderedOutlines = orderOutlinesForRendering({
+		outlines: [
+			makeTestOutline({
+				key: 'lower-third-wrapper',
+				left: 0,
+				top: 0,
+				width: 100,
+				height: 100,
+			}),
+			makeTestOutline({
+				key: 'unrelated-keyframed-sequence',
+				left: 200,
+				top: 200,
+				width: 100,
+				height: 100,
+			}),
+			makeTestOutline({
+				key: 'lower-third-container',
+				left: 0,
+				top: 0,
+				width: 100,
+				height: 100,
+			}),
+			makeTestOutline({
+				key: 'lower-third-title',
+				left: 25,
+				top: 25,
+				width: 50,
+				height: 50,
+			}),
+		],
+		sequences: [
+			makeOutlineSequence({id: 'lower-third-wrapper', parent: null}),
+			makeOutlineSequence({id: 'unrelated-keyframed-sequence', parent: null}),
+			makeOutlineSequence({
+				id: 'lower-third-container',
+				parent: 'lower-third-wrapper',
+			}),
+			makeOutlineSequence({
+				id: 'lower-third-title',
+				parent: 'lower-third-container',
+			}),
+		],
+		targetsByKey: new Map([
+			[
+				'lower-third-wrapper',
+				makeOutlineTarget({id: 'lower-third-wrapper', parent: null}),
+			],
+			[
+				'unrelated-keyframed-sequence',
+				makeOutlineTarget({id: 'unrelated-keyframed-sequence', parent: null}),
+			],
+			[
+				'lower-third-container',
+				makeOutlineTarget({
+					id: 'lower-third-container',
+					parent: 'lower-third-wrapper',
+				}),
+			],
+			[
+				'lower-third-title',
+				makeOutlineTarget({
+					id: 'lower-third-title',
+					parent: 'lower-third-container',
+				}),
+			],
+		]),
+	});
+
+	expect(orderedOutlines.map((outline) => outline.key)).toEqual([
+		'lower-third-container',
+		'lower-third-wrapper',
+		'unrelated-keyframed-sequence',
+		'lower-third-title',
+	]);
+});
+
+test('Canvas outline rendering follows hidden intermediate ancestors', () => {
+	const orderedOutlines = orderOutlinesForRendering({
+		outlines: [
+			makeTestOutline({
+				key: 'visible-parent',
+				left: 0,
+				top: 0,
+				width: 100,
+				height: 100,
+			}),
+			makeTestOutline({
+				key: 'visible-child',
+				left: 0,
+				top: 0,
+				width: 100,
+				height: 100,
+			}),
+		],
+		sequences: [
+			makeOutlineSequence({id: 'visible-parent', parent: null}),
+			makeOutlineSequence({id: 'hidden-wrapper', parent: 'visible-parent'}),
+			makeOutlineSequence({id: 'visible-child', parent: 'hidden-wrapper'}),
+		],
+		targetsByKey: new Map([
+			[
+				'visible-parent',
+				makeOutlineTarget({id: 'visible-parent', parent: null}),
+			],
+			[
+				'visible-child',
+				makeOutlineTarget({id: 'visible-child', parent: 'hidden-wrapper'}),
+			],
+		]),
+	});
+
+	expect(orderedOutlines.map((outline) => outline.key)).toEqual([
+		'visible-child',
+		'visible-parent',
+	]);
+});
+
+test('UV handles project semantic outline corners', () => {
+	const points = [
+		{x: 200, y: 200},
+		{x: 100, y: 200},
+		{x: 100, y: 100},
+		{x: 200, y: 100},
+	] as const;
+
+	expect(getUvHandlePosition(points, [0, 0])).toEqual({x: 200, y: 200});
+	expect(getUvHandlePosition(points, [1, 1])).toEqual({x: 100, y: 100});
+	expect(getUvHandlePosition(points, [0.5, 0.5])).toEqual({x: 150, y: 150});
+});
+
+test('UV handles use projective projection for perspective quads', () => {
+	const points = [
+		{x: 0, y: 0},
+		{x: 100, y: 0},
+		{x: 150, y: 100},
+		{x: -50, y: 100},
+	] as const;
+
+	const projectedCenter = getUvHandlePosition(points, [0.5, 0.5]);
+
+	expect(projectedCenter.x).toBeCloseTo(50, 5);
+	expect(projectedCenter.y).toBeCloseTo(100 / 3, 5);
+
+	const controlOutline = getEffectUvOutline({
+		key: 'padded',
+		dimensions: {width: 120, height: 80},
+		points,
+		uncroppedPoints: points,
+		effectGeometry: {
+			width: 120,
+			height: 80,
+			contentRect: {x: 10, y: 10, width: 100, height: 60},
+		},
+		path: null,
+	});
+	expect(controlOutline.dimensions).toEqual({width: 100, height: 60});
+	const originalCorner = getUvHandlePosition(points, [10 / 120, 10 / 80]);
+	expect(controlOutline.points[0].x).toBeCloseTo(originalCorner.x, 5);
+	expect(controlOutline.points[0].y).toBeCloseTo(originalCorner.y, 5);
+	const paddingClick = getUvCoordinateForPoint(
+		controlOutline.points,
+		points[0],
+	);
+	expect(paddingClick[0]).toBeCloseTo(-10 / 100, 5);
+	expect(paddingClick[1]).toBeCloseTo(-10 / 60, 5);
+});
+
+test('Sequence crops are projected through perspective transforms', () => {
+	const points = [
+		{x: 0, y: 0},
+		{x: 100, y: 0},
+		{x: 150, y: 100},
+		{x: -50, y: 100},
+	] as const;
+
+	const cropped = cropOutlinePoints(points, {
+		left: 0.25,
+		right: 0.25,
+		top: 0.25,
+		bottom: 0.25,
+	});
+
+	expect(cropped[0].x).toBeCloseTo(150 / 7, 5);
+	expect(cropped[0].y).toBeCloseTo(100 / 7, 5);
+	expect(cropped[1].x).toBeCloseTo(550 / 7, 5);
+	expect(cropped[1].y).toBeCloseTo(100 / 7, 5);
+	expect(cropped[2]).toEqual({x: 90, y: 60});
+	expect(cropped[3]).toEqual({x: 10, y: 60});
+});
+
+test('Crop handles update normalized crop values and keep one pixel visible', () => {
+	expect(
+		getSelectedOutlineCropDragValues({
+			crop: {
+				cropLeft: 0.1,
+				cropRight: 0.2,
+				cropTop: 0.15,
+				cropBottom: 0.25,
+			},
+			dimensions: {width: 100, height: 200},
+			handle: 'top-right',
+			uv: [0.65, 0.3],
+		}),
+	).toEqual({
+		cropLeft: 0.1,
+		cropRight: 0.35,
+		cropTop: 0.3,
+		cropBottom: 0.25,
+	});
+
+	expect(
+		getSelectedOutlineCropDragValues({
+			crop: {
+				cropLeft: 0.1,
+				cropRight: 0.2,
+				cropTop: 0.15,
+				cropBottom: 0.25,
+			},
+			dimensions: {width: 100, height: 200},
+			handle: 'left',
+			uv: [1, 0.5],
+		}),
+	).toEqual({
+		cropLeft: 0.79,
+		cropRight: 0.2,
+		cropTop: 0.15,
+		cropBottom: 0.25,
+	});
+});
+
+test('Crop is only available when all crop fields can be edited', () => {
+	const numberField = {
+		type: 'number' as const,
+		default: 0,
+		hiddenFromList: false,
+		keyframable: true,
+	};
+	const schema = {
+		cropLeft: numberField,
+		cropRight: numberField,
+		cropTop: numberField,
+		cropBottom: numberField,
+	} satisfies InteractivitySchema;
+	const propStatuses = {
+		cropLeft: {
+			status: 'static' as const,
+			keyframeDisplayOffsetAdjustment: null,
+			codeValue: 0,
+		},
+		cropRight: {
+			status: 'static' as const,
+			keyframeDisplayOffsetAdjustment: null,
+			codeValue: 0,
+		},
+		cropTop: {
+			status: 'static' as const,
+			keyframeDisplayOffsetAdjustment: null,
+			codeValue: 0,
+		},
+		cropBottom: {
+			status: 'static' as const,
+			keyframeDisplayOffsetAdjustment: null,
+			codeValue: 0,
+		},
+	};
+
+	expect(canEditSelectedOutlineCrop({schema, propStatuses})).toBe(true);
+	expect(
+		canEditSelectedOutlineCrop({
+			schema,
+			propStatuses: {
+				...propStatuses,
+				cropRight: {status: 'computed'},
+			},
+		}),
+	).toBe(false);
+	expect(
+		canEditSelectedOutlineCrop({
+			schema: {
+				cropLeft: numberField,
+				cropRight: numberField,
+				cropTop: numberField,
+			},
+			propStatuses,
+		}),
+	).toBe(false);
+});
+
+test('Crop handle changes preserve static and keyframed field behavior', () => {
+	const schema = {
+		cropLeft: {
+			type: 'number',
+			default: 0,
+			hiddenFromList: false,
+			keyframable: true,
+		},
+		cropRight: {
+			type: 'number',
+			default: 0,
+			hiddenFromList: false,
+			keyframable: true,
+		},
+		cropTop: {
+			type: 'number',
+			default: 0,
+			hiddenFromList: false,
+			keyframable: true,
+		},
+		cropBottom: {
+			type: 'number',
+			default: 0,
+			hiddenFromList: false,
+			keyframable: true,
+		},
+	} satisfies InteractivitySchema;
+	const nodePath = makeKey(['body', 0]);
+	const staticField = (value: number) => ({
+		defaultValue: 0,
+		fieldSchema: schema.cropLeft,
+		propStatus: {
+			status: 'static' as const,
+			keyframeDisplayOffsetAdjustment: null,
+			codeValue: value,
+		},
+		value,
+	});
+	const target = {
+		clientId: 'client',
+		fields: {
+			cropLeft: staticField(0.1),
+			cropRight: {
+				defaultValue: 0,
+				fieldSchema: schema.cropRight,
+				propStatus: {
+					status: 'keyframed',
+					keyframeSyntax: 'expression',
+					keyframeDisplayOffsetAdjustment: null,
+					interpolationFunction: 'interpolate',
+					keyframes: [
+						{frame: 0, value: 0.2},
+						{frame: 20, value: 0.3},
+					],
+					easing: [{type: 'linear'}],
+					clamping: {left: 'extend', right: 'extend'},
+					posterize: undefined,
+					output: undefined,
+					outputType: null,
+				},
+				value: 0.2,
+			},
+			cropTop: staticField(0.15),
+			cropBottom: staticField(0.25),
+		},
+		nodePath,
+		schema,
+		sourceFrame: 12,
+		transformOrigin: null,
+	} satisfies SelectedOutlineCropDragTarget;
+
+	expect(
+		getSelectedOutlineCropDragChanges({
+			dimensions: {width: 100, height: 200},
+			target,
+			values: {
+				cropLeft: 0.25,
+				cropRight: 0.35,
+				cropTop: 0.15,
+				cropBottom: 0.25,
+			},
+		}),
+	).toEqual([
+		{
+			type: 'static',
+			fileName: '/project/src/Comp.tsx',
+			nodePath,
+			fieldKey: 'cropLeft',
+			value: 0.25,
+			defaultValue: '0',
+			schema,
+		},
+		{
+			type: 'keyframed',
+			fileName: '/project/src/Comp.tsx',
+			nodePath,
+			fieldKey: 'cropRight',
+			sourceFrame: 12,
+			value: 0.35,
+			schema,
+		},
+	]);
+
+	expect(
+		getSelectedOutlineCropDragChanges({
+			dimensions: {width: 100, height: 200},
+			target: {
+				...target,
+				transformOrigin: {
+					defaultValue: '50% 50%',
+					propStatus: {
+						status: 'static',
+						keyframeDisplayOffsetAdjustment: null,
+						codeValue: undefined,
+					},
+					value: '50% 50%',
+				},
+			},
+			values: {
+				cropLeft: 0.2,
+				cropRight: 0.2,
+				cropTop: 0.15,
+				cropBottom: 0.25,
+			},
+		}),
+	).toEqual([
+		{
+			type: 'static',
+			fileName: '/project/src/Comp.tsx',
+			nodePath,
+			fieldKey: 'cropLeft',
+			value: 0.2,
+			defaultValue: '0',
+			schema,
+		},
+		{
+			type: 'static',
+			fileName: '/project/src/Comp.tsx',
+			nodePath,
+			fieldKey: 'style.transformOrigin',
+			value: '50% 45%',
+			defaultValue: '"50% 50%"',
+			schema,
+		},
+	]);
+});
+
+test('Crop follows an absent or crop-centered static transform origin', () => {
+	const initialCrop = {
+		cropLeft: 0.11,
+		cropRight: 0.64,
+		cropTop: 0,
+		cropBottom: 0.17,
+	};
+	const nextCrop = {...initialCrop, cropLeft: 0.21};
+	const dimensions = {width: 1920, height: 1080};
+
+	expect(
+		getSelectedOutlineCropFollowingTransformOrigin({
+			dimensions,
+			initialCrop,
+			nextCrop,
+			transformOrigin: {
+				defaultValue: '50% 50%',
+				propStatus: {
+					status: 'static',
+					keyframeDisplayOffsetAdjustment: null,
+					codeValue: undefined,
+				},
+				value: '50% 50%',
+			},
+		}),
+	).toBe('28.5% 41.5%');
+	expect(
+		getSelectedOutlineCropFollowingTransformOrigin({
+			dimensions,
+			initialCrop,
+			nextCrop,
+			transformOrigin: {
+				defaultValue: '50% 50%',
+				propStatus: {
+					status: 'static',
+					keyframeDisplayOffsetAdjustment: null,
+					codeValue: '23.5% 41.5% 10px',
+				},
+				value: '23.5% 41.5% 10px',
+			},
+		}),
+	).toBe('28.5% 41.5% 10px');
+});
+
+test('Crop leaves custom, keyframed and computed transform origins alone', () => {
+	const initialCrop = {
+		cropLeft: 0.11,
+		cropRight: 0.64,
+		cropTop: 0,
+		cropBottom: 0.17,
+	};
+	const base = {
+		dimensions: {width: 1920, height: 1080},
+		initialCrop,
+		nextCrop: {...initialCrop, cropLeft: 0.21},
+	};
+
+	expect(
+		getSelectedOutlineCropFollowingTransformOrigin({
+			...base,
+			transformOrigin: {
+				defaultValue: '50% 50%',
+				propStatus: {
+					status: 'static',
+					keyframeDisplayOffsetAdjustment: null,
+					codeValue: '50% 50%',
+				},
+				value: '50% 50%',
+			},
+		}),
+	).toBeNull();
+	expect(
+		getSelectedOutlineCropFollowingTransformOrigin({
+			...base,
+			transformOrigin: {
+				defaultValue: '50% 50%',
+				propStatus: {
+					status: 'keyframed',
+					keyframeSyntax: 'expression',
+					keyframeDisplayOffsetAdjustment: null,
+					interpolationFunction: 'interpolate',
+					keyframes: [{frame: 0, value: '23.5% 41.5%'}],
+					easing: [],
+					clamping: {left: 'extend', right: 'extend'},
+					posterize: undefined,
+					output: undefined,
+					outputType: null,
+				},
+				value: '23.5% 41.5%',
+			},
+		}),
+	).toBeNull();
+	expect(
+		getSelectedOutlineCropFollowingTransformOrigin({
+			...base,
+			transformOrigin: {
+				defaultValue: '50% 50%',
+				propStatus: {status: 'computed'},
+				value: '23.5% 41.5%',
+			},
+		}),
+	).toBeNull();
+});
+
+test('UV handle pointer position maps back to UV coordinates', () => {
+	const points = [
+		{x: 20, y: 10},
+		{x: 140, y: 30},
+		{x: 170, y: 120},
+		{x: 40, y: 100},
+	] as const;
+	const uv = [0.25, 0.75] as const;
+	const position = getUvHandlePosition(points, uv);
+	const result = getUvCoordinateForPoint(points, position);
+
+	expect(result[0]).toBeCloseTo(uv[0], 5);
+	expect(result[1]).toBeCloseTo(uv[1], 5);
+});
+
+test('Transform origin compensation supports 2D and 3D rotation', () => {
+	const next2D = compensateTranslateForTransformOrigin({
+		startTranslate: [20, 30],
+		deltaOrigin: [10, 5],
+		rotation: {axis: [0, 0, 1], degrees: 90},
+		scale: [2, 3, 1],
+	});
+
+	expect(next2D[0]).toBeCloseTo(-5, 5);
+	expect(next2D[1]).toBeCloseTo(45, 5);
+
+	const next3D = compensateTranslateForTransformOrigin({
+		startTranslate: [20, 30],
+		deltaOrigin: [10, 5],
+		rotation: {axis: [1, 0, 0], degrees: 60},
+		scale: [2, 3, 4],
+	});
+
+	expect(next3D[0]).toBeCloseTo(30, 5);
+	expect(next3D[1]).toBeCloseTo(32.5, 5);
+});
+
+const makeTransformOriginDragTarget = ({
+	originKeyframed,
+	translateKeyframed,
+}: {
+	readonly originKeyframed: boolean;
+	readonly translateKeyframed: boolean;
+}): SelectedOutlineTransformOriginDragTarget => ({
+	clientId: 'client-id',
+	keyframeDisplayOffset: 0,
+	keyframePlaybackRate: 1,
+	nodePath: makeKey(['program', 'body', 0]),
+	originDefault: '50% 50%',
+	originPropStatus: originKeyframed
+		? {
+				status: 'keyframed',
+				keyframeSyntax: 'expression',
+				keyframeDisplayOffsetAdjustment: null,
+				interpolationFunction: 'interpolate',
+				keyframes: [
+					{frame: 0, value: '50% 50%'},
+					{frame: 20, value: '50% 50%'},
+				],
+				easing: [{type: 'linear'}],
+				clamping: {left: 'extend', right: 'extend'},
+				posterize: undefined,
+				output: undefined,
+				outputType: null,
+			}
+		: {
+				status: 'static',
+				keyframeDisplayOffsetAdjustment: null,
+				codeValue: '50% 50%',
+			},
+	originValue: '50% 50%',
+	rotateValue: '0deg',
+	scaleValue: 1,
+	schema: NoReactInternals.sequenceSchema,
+	sourceFrame: 10,
+	translateDefault: '0px 0px',
+	translatePropStatus: translateKeyframed
+		? {
+				status: 'keyframed',
+				keyframeSyntax: 'expression',
+				keyframeDisplayOffsetAdjustment: null,
+				interpolationFunction: 'interpolate',
+				keyframes: [
+					{frame: 0, value: '0px 0px'},
+					{frame: 20, value: '20px 40px'},
+				],
+				easing: [{type: 'linear'}],
+				clamping: {left: 'extend', right: 'extend'},
+				posterize: undefined,
+				output: undefined,
+				outputType: null,
+			}
+		: {
+				status: 'static',
+				keyframeDisplayOffsetAdjustment: null,
+				codeValue: '10px 20px',
+			},
+	translateValue: '10px 20px',
+});
+
+test('Transform origin drag keeps static properties static', () => {
+	const changes = getSelectedOutlineTransformOriginDragChanges({
+		target: makeTransformOriginDragTarget({
+			originKeyframed: false,
+			translateKeyframed: false,
+		}),
+		startTranslate: [10, 20, null],
+		origin: '25% 75%',
+		translate: '13px 24px',
+	});
+
+	expect(changes.staticChanges.map((change) => change.fieldKey)).toEqual([
+		'style.transformOrigin',
+		'style.translate',
+	]);
+	expect(changes.keyframedChanges).toEqual([]);
+});
+
+test('Transform origin drag offsets all animated translate keyframes', () => {
+	const target = makeTransformOriginDragTarget({
+		originKeyframed: false,
+		translateKeyframed: true,
+	});
+	if (target.translatePropStatus.status !== 'keyframed') {
+		throw new Error('Expected a keyframed translate');
+	}
+
+	const changes = getSelectedOutlineTransformOriginDragChanges({
+		target: {
+			...target,
+			translatePropStatus: {
+				...target.translatePropStatus,
+				keyframes: [
+					{frame: 0, value: '0px 0px 5px'},
+					{frame: 20, value: '20px 40px 25px'},
+				],
+			},
+			translateValue: '10px 20px 15px',
+		},
+		startTranslate: [10, 20, 15],
+		origin: '25% 75%',
+		translate: '13px 24px 15px',
+	});
+
+	expect(changes.staticChanges.map((change) => change.fieldKey)).toEqual([
+		'style.transformOrigin',
+	]);
+	expect(
+		changes.keyframedChanges.map(({fieldKey, sourceFrame, value}) => ({
+			fieldKey,
+			sourceFrame,
+			value,
+		})),
+	).toEqual([
+		{fieldKey: 'style.translate', sourceFrame: 0, value: '3px 4px 5px'},
+		{fieldKey: 'style.translate', sourceFrame: 20, value: '23px 44px 25px'},
+	]);
+});
+
+test('Transform origin drag does not keyframe a static translate', () => {
+	const changes = getSelectedOutlineTransformOriginDragChanges({
+		target: makeTransformOriginDragTarget({
+			originKeyframed: true,
+			translateKeyframed: false,
+		}),
+		startTranslate: [10, 20, null],
+		origin: '25% 75%',
+		translate: '13px 24px',
+	});
+
+	expect(changes.staticChanges.map((change) => change.fieldKey)).toEqual([
+		'style.translate',
+	]);
+	expect(
+		changes.keyframedChanges.map(({fieldKey, sourceFrame}) => ({
+			fieldKey,
+			sourceFrame,
+		})),
+	).toEqual([{fieldKey: 'style.transformOrigin', sourceFrame: 10}]);
+});
+
+test('Transform origin drag updates both animated properties locally', () => {
+	const changes = getSelectedOutlineTransformOriginDragChanges({
+		target: makeTransformOriginDragTarget({
+			originKeyframed: true,
+			translateKeyframed: true,
+		}),
+		startTranslate: [10, 20, null],
+		origin: '25% 75%',
+		translate: '13px 24px',
+	});
+
+	expect(changes.staticChanges).toEqual([]);
+	expect(
+		changes.keyframedChanges.map(({fieldKey, sourceFrame}) => ({
+			fieldKey,
+			sourceFrame,
+		})),
+	).toEqual([
+		{fieldKey: 'style.transformOrigin', sourceFrame: 10},
+		{fieldKey: 'style.translate', sourceFrame: 10},
+	]);
+});
+
+test('Transform origin drag snaps to center, edge midpoints and corners', () => {
+	const points = [
+		{x: 0, y: 0},
+		{x: 100, y: 0},
+		{x: 100, y: 100},
+		{x: 0, y: 100},
+	] as const;
+
+	expect(
+		snapSelectedOutlineTransformOriginUv({
+			crop: null,
+			point: {x: 47, y: 53},
+			points,
+			thresholdPx: null,
+			uv: getUvCoordinateForPoint(points, {x: 47, y: 53}),
+		}),
+	).toEqual([0.5, 0.5]);
+	expect(
+		snapSelectedOutlineTransformOriginUv({
+			crop: null,
+			point: {x: 52, y: 4},
+			points,
+			thresholdPx: null,
+			uv: getUvCoordinateForPoint(points, {x: 52, y: 4}),
+		}),
+	).toEqual([0.5, 0]);
+	expect(
+		snapSelectedOutlineTransformOriginUv({
+			crop: null,
+			point: {x: 96, y: 49},
+			points,
+			thresholdPx: null,
+			uv: getUvCoordinateForPoint(points, {x: 96, y: 49}),
+		}),
+	).toEqual([1, 0.5]);
+	expect(
+		snapSelectedOutlineTransformOriginUv({
+			crop: null,
+			point: {x: 3, y: 96},
+			points,
+			thresholdPx: null,
+			uv: getUvCoordinateForPoint(points, {x: 3, y: 96}),
+		}),
+	).toEqual([0, 1]);
+});
+
+test('Transform origin drag snaps to rotated outline anchors', () => {
+	const points = [
+		{x: 10, y: 20},
+		{x: 90, y: 50},
+		{x: 70, y: 110},
+		{x: -10, y: 80},
+	] as const;
+	const topMiddle = getUvHandlePosition(points, [0.5, 0]);
+	const pointer = {x: topMiddle.x + 4, y: topMiddle.y - 3};
+
+	expect(
+		snapSelectedOutlineTransformOriginUv({
+			crop: null,
+			point: pointer,
+			points,
+			thresholdPx: null,
+			uv: getUvCoordinateForPoint(points, pointer),
+		}),
+	).toEqual([0.5, 0]);
+});
+
+test('Transform origin drag also snaps to cropped outline anchors', () => {
+	const points = [
+		{x: 0, y: 0},
+		{x: 100, y: 0},
+		{x: 100, y: 100},
+		{x: 0, y: 100},
+	] as const;
+	const crop = {left: 0.11, right: 0.64, top: 0, bottom: 0.17};
+	const croppedSnapTargets = [
+		[0.11, 0],
+		[0.235, 0],
+		[0.36, 0],
+		[0.36, 0.415],
+		[0.36, 0.83],
+		[0.235, 0.83],
+		[0.11, 0.83],
+		[0.11, 0.415],
+		[0.235, 0.415],
+	] as const;
+
+	for (const snapTarget of croppedSnapTargets) {
+		const snapPoint = getUvHandlePosition(points, snapTarget);
+		const pointer = {x: snapPoint.x + 2, y: snapPoint.y + 2};
+		expect(
+			snapSelectedOutlineTransformOriginUv({
+				crop,
+				point: pointer,
+				points,
+				thresholdPx: null,
+				uv: getUvCoordinateForPoint(points, pointer),
+			}),
+		).toEqual(snapTarget);
+	}
+});
+
+test('Transform origin drag does not snap outside the magnetic threshold', () => {
+	const points = [
+		{x: 0, y: 0},
+		{x: 100, y: 0},
+		{x: 100, y: 100},
+		{x: 0, y: 100},
+	] as const;
+	const pointer = {
+		x: 50,
+		y: selectedOutlineTransformOriginSnapThresholdPx + 1,
+	};
+	const uv = getUvCoordinateForPoint(points, pointer);
+	const snapped = snapSelectedOutlineTransformOriginUv({
+		crop: null,
+		point: pointer,
+		points,
+		thresholdPx: null,
+		uv,
+	});
+
+	expect(snapped[0]).toBeCloseTo(uv[0], 5);
+	expect(snapped[1]).toBeCloseTo(uv[1], 5);
+});
+
+test('UV coordinate drag snaps to outline anchors', () => {
+	const points = [
+		{x: 0, y: 0},
+		{x: 100, y: 0},
+		{x: 100, y: 100},
+		{x: 0, y: 100},
+	] as const;
+
+	expect(
+		snapSelectedOutlineUv({
+			point: {x: 47, y: 53},
+			points,
+			uv: getUvCoordinateForPoint(points, {x: 47, y: 53}),
+		}),
+	).toEqual([0.5, 0.5]);
+	expect(
+		snapSelectedOutlineUv({
+			point: {x: 96, y: 49},
+			points,
+			uv: getUvCoordinateForPoint(points, {x: 96, y: 49}),
+		}),
+	).toEqual([1, 0.5]);
+
+	const pointer = {
+		x: 50,
+		y: selectedOutlineUvSnapThresholdPx + 1,
+	};
+	const uv = getUvCoordinateForPoint(points, pointer);
+	const snapped = snapSelectedOutlineUv({
+		point: pointer,
+		points,
+		uv,
+	});
+
+	expect(snapped[0]).toBeCloseTo(uv[0], 5);
+	expect(snapped[1]).toBeCloseTo(uv[1], 5);
+});
+
+test('Transform origin axis locking keeps one UV axis fixed', () => {
+	const dimensions = {width: 200, height: 100};
+	const startUv = [0.25, 0.5] as const;
+	const mostlyHorizontal = [0.5, 0.75] as const;
+	const mostlyVertical = [0.35, 0.9] as const;
+
+	expect(
+		getSelectedOutlineTransformOriginLockedAxis({
+			axisLocked: true,
+			dimensions,
+			startUv,
+			uv: mostlyHorizontal,
+		}),
+	).toBe('x');
+	expect(
+		applySelectedOutlineTransformOriginAxisLock({
+			lockedAxis: 'x',
+			startUv,
+			uv: mostlyHorizontal,
+		}),
+	).toEqual([0.5, 0.5]);
+	expect(
+		getSelectedOutlineTransformOriginLockedAxis({
+			axisLocked: true,
+			dimensions,
+			startUv,
+			uv: mostlyVertical,
+		}),
+	).toBe('y');
+	expect(
+		applySelectedOutlineTransformOriginAxisLock({
+			lockedAxis: 'y',
+			startUv,
+			uv: mostlyVertical,
+		}),
+	).toEqual([0.25, 0.9]);
+	expect(
+		getSelectedOutlineTransformOriginLockedAxis({
+			axisLocked: false,
+			dimensions,
+			startUv,
+			uv: mostlyVertical,
+		}),
+	).toBeNull();
+	expect(
+		applySelectedOutlineTransformOriginAxisLock({
+			lockedAxis: null,
+			startUv,
+			uv: mostlyVertical,
+		}),
+	).toBe(mostlyVertical);
+	expect(
+		getSelectedOutlineTransformOriginLockedAxis({
+			axisLocked: true,
+			dimensions,
+			startUv,
+			uv: mostlyVertical,
+		}),
+	).toBe('y');
+});
+
+test('UV coordinate constraints preserve precision despite schema step', () => {
+	expect(
+		constrainUv([0.123456, 0.987654], {
+			type: 'uv-coordinate',
+			default: [0.5, 0.5],
+			step: 0.01,
+		}),
+	).toEqual([0.123456, 0.987654]);
+});
+
+test('UV coordinate constraints still clamp to schema min and max', () => {
+	expect(
+		constrainUv([-0.123456, 1.987654], {
+			type: 'uv-coordinate',
+			default: [0.5, 0.5],
+			min: 0,
+			max: 1,
+			step: 0.01,
+		}),
+	).toEqual([0, 1]);
+});
+
+test('UV coordinates round to three decimals by default when dragging', () => {
+	expect(
+		roundUvCoordinate([0.123456, 0.987654], {
+			type: 'uv-coordinate',
+			default: [0.5, 0.5],
+			step: 0.01,
+		}),
+	).toEqual([0.123, 0.988]);
+});
+
+test('UV coordinates allow finer configured steps when dragging', () => {
+	expect(
+		roundUvCoordinate([0.123456, 0.987654], {
+			type: 'uv-coordinate',
+			default: [0.5, 0.5],
+			step: 0.0001,
+		}),
+	).toEqual([0.1235, 0.9877]);
+});
+
+test('SVG viewport outline points are projected through the screen CTM', () => {
+	const points = getTransformedSvgViewportPoints({
+		viewport: {x: 0, y: 0, width: 100, height: 50},
+		ctm: {a: 0, b: 1, c: -1, d: 0, e: 75, f: -25},
+		containerRect: {left: 10, top: 20},
+	});
+
+	expect(points).toEqual([
+		{x: 65, y: -45},
+		{x: 65, y: 55},
+		{x: 15, y: 55},
+		{x: 15, y: -45},
+	]);
+});
+
+test('UV handle connection lines connect fields from schema metadata', () => {
+	const points = [
+		{x: 0, y: 0},
+		{x: 100, y: 0},
+		{x: 100, y: 100},
+		{x: 0, y: 100},
+	] as const;
+
+	const lines = getUvHandleConnectionLines({
+		points,
+		handles: [
+			{
+				effectIndex: 0,
+				fieldKey: 'start',
+				fieldSchema: {
+					type: 'uv-coordinate',
+					default: [0, 0],
+					visual: {
+						type: 'line',
+						to: 'end',
+					},
+				},
+				value: [0.2, 0.3],
+			},
+			{
+				effectIndex: 0,
+				fieldKey: 'end',
+				fieldSchema: {
+					type: 'uv-coordinate',
+					default: [1, 1],
+				},
+				value: [0.8, 0.7],
+			},
+		],
+	});
+
+	expect(lines).toEqual([
+		{
+			key: '0-start-end',
+			from: {x: 20, y: 30},
+			to: {x: 80, y: 70},
+		},
+	]);
+});
+
+test('UV handle connection lines stay within the same effect instance', () => {
+	const points = [
+		{x: 0, y: 0},
+		{x: 100, y: 0},
+		{x: 100, y: 100},
+		{x: 0, y: 100},
+	] as const;
+
+	const lines = getUvHandleConnectionLines({
+		points,
+		handles: [
+			{
+				effectIndex: 0,
+				fieldKey: 'start',
+				fieldSchema: {
+					type: 'uv-coordinate',
+					default: [0, 0],
+					visual: {
+						type: 'line',
+						to: 'end',
+					},
+				},
+				value: [0.2, 0.3],
+			},
+			{
+				effectIndex: 1,
+				fieldKey: 'end',
+				fieldSchema: {
+					type: 'uv-coordinate',
+					default: [1, 1],
+				},
+				value: [0.8, 0.7],
+			},
+			{
+				effectIndex: 2,
+				fieldKey: 'start',
+				fieldSchema: {
+					type: 'uv-coordinate',
+					default: [0, 0],
+					visual: {
+						type: 'line',
+						to: 'end',
+					},
+				},
+				value: [0.2, 0.3],
+			},
+			{
+				effectIndex: 2,
+				fieldKey: 'end',
+				fieldSchema: {
+					type: 'uv-coordinate',
+					default: [1, 1],
+					visual: {
+						type: 'line',
+						to: 'start',
+					},
+				},
+				value: [0.8, 0.7],
+			},
+		],
+	});
+
+	expect(lines.map((line) => line.key)).toEqual(['2-start-end']);
+});
+
+test('UV handle connection ellipses use numeric ellipse fields from schema metadata', () => {
+	const points = [
+		{x: 0, y: 0},
+		{x: 100, y: 0},
+		{x: 100, y: 100},
+		{x: 0, y: 100},
+	] as const;
+
+	const ellipses = getUvHandleConnectionEllipses({
+		points,
+		handles: [
+			{
+				effectIndex: 0,
+				fieldKey: 'center',
+				fieldSchema: {
+					type: 'uv-coordinate',
+					default: [0.5, 0.5],
+					visual: {
+						type: 'ellipse',
+						width: 'width',
+						height: 'height',
+						rotation: 'rotation',
+						innerScale: 'start',
+					},
+				},
+				effectValues: {
+					width: 0.6,
+					height: 0.4,
+					rotation: 90,
+					start: 0.5,
+				},
+				value: [0.5, 0.5],
+			},
+		],
+	});
+
+	expect(ellipses).toHaveLength(2);
+	expect(ellipses[0].key).toBe('0-center-width-height-rotation');
+	expect(ellipses[0].points[0].x).toBeCloseTo(50);
+	expect(ellipses[0].points[0].y).toBeCloseTo(80);
+	expect(ellipses[0].points[16].x).toBeCloseTo(30);
+	expect(ellipses[0].points[16].y).toBeCloseTo(50);
+	expect(ellipses[0].points[32].x).toBeCloseTo(50);
+	expect(ellipses[0].points[32].y).toBeCloseTo(20);
+	expect(ellipses[0].points[48].x).toBeCloseTo(70);
+	expect(ellipses[0].points[48].y).toBeCloseTo(50);
+	expect(ellipses[1].key).toBe('0-center-width-height-rotation-start');
+	expect(ellipses[1].points[0].x).toBeCloseTo(50);
+	expect(ellipses[1].points[0].y).toBeCloseTo(65);
+	expect(ellipses[1].points[16].x).toBeCloseTo(40);
+	expect(ellipses[1].points[16].y).toBeCloseTo(50);
+	expect(ellipses[1].points[32].x).toBeCloseTo(50);
+	expect(ellipses[1].points[32].y).toBeCloseTo(35);
+	expect(ellipses[1].points[48].x).toBeCloseTo(60);
+	expect(ellipses[1].points[48].y).toBeCloseTo(50);
+});
+
+test('UV handle connection ellipses rotate numeric fields in pixel space', () => {
+	const points = [
+		{x: 0, y: 0},
+		{x: 200, y: 0},
+		{x: 200, y: 100},
+		{x: 0, y: 100},
+	] as const;
+
+	const ellipses = getUvHandleConnectionEllipses({
+		dimensions: {width: 200, height: 100},
+		points,
+		handles: [
+			{
+				effectIndex: 0,
+				fieldKey: 'center',
+				fieldSchema: {
+					type: 'uv-coordinate',
+					default: [0.5, 0.5],
+					visual: {
+						type: 'ellipse',
+						width: 'width',
+						height: 'height',
+						rotation: 'rotation',
+						innerScale: 'start',
+					},
+				},
+				effectValues: {
+					width: 0.6,
+					height: 0.4,
+					rotation: 90,
+					start: 0.5,
+				},
+				value: [0.5, 0.5],
+			},
+		],
+	});
+
+	expect(ellipses).toHaveLength(2);
+	expect(ellipses[0].points[0].x).toBeCloseTo(100);
+	expect(ellipses[0].points[0].y).toBeCloseTo(110);
+	expect(ellipses[0].points[16].x).toBeCloseTo(80);
+	expect(ellipses[0].points[16].y).toBeCloseTo(50);
+	expect(ellipses[0].points[32].x).toBeCloseTo(100);
+	expect(ellipses[0].points[32].y).toBeCloseTo(-10);
+	expect(ellipses[0].points[48].x).toBeCloseTo(120);
+	expect(ellipses[0].points[48].y).toBeCloseTo(50);
+	expect(ellipses[1].points[0].x).toBeCloseTo(100);
+	expect(ellipses[1].points[0].y).toBeCloseTo(80);
+	expect(ellipses[1].points[16].x).toBeCloseTo(90);
+	expect(ellipses[1].points[16].y).toBeCloseTo(50);
+	expect(ellipses[1].points[32].x).toBeCloseTo(100);
+	expect(ellipses[1].points[32].y).toBeCloseTo(20);
+	expect(ellipses[1].points[48].x).toBeCloseTo(110);
+	expect(ellipses[1].points[48].y).toBeCloseTo(50);
+});
+
+test('UV ellipse interactive controls expose resize and rotation handles', () => {
+	const points = [
+		{x: 0, y: 0},
+		{x: 100, y: 0},
+		{x: 100, y: 100},
+		{x: 0, y: 100},
+	] as const;
+	const nodePath = makeKey(['body', 0]);
+	const schema = {
+		center: {
+			type: 'uv-coordinate',
+			default: [0.5, 0.5],
+			visual: {
+				type: 'ellipse',
+				width: 'width',
+				height: 'height',
+				rotation: 'rotation',
+				innerScale: 'start',
+			},
+		},
+		width: {
+			type: 'number',
+			default: 0.6,
+			hiddenFromList: false,
+		},
+		height: {
+			type: 'number',
+			default: 0.4,
+			hiddenFromList: false,
+		},
+		rotation: {
+			type: 'rotation-degrees',
+			default: 90,
+		},
+		start: {
+			type: 'number',
+			default: 0.5,
+			hiddenFromList: false,
+		},
+	} as const satisfies InteractivitySchema;
+	const handle = {
+		clientId: 'client-id',
+		effectIndex: 0,
+		effectValues: {
+			center: [0.5, 0.5],
+			width: 0.6,
+			height: 0.4,
+			rotation: 90,
+			start: 0.5,
+		},
+		ellipseControls: {
+			width: {
+				fieldKey: 'width',
+				fieldSchema: schema.width,
+				fieldDefault: schema.width.default,
+				propStatus: {
+					status: 'static',
+					keyframeDisplayOffsetAdjustment: null,
+					codeValue: 0.6,
+				},
+				value: 0.6,
+			},
+			height: {
+				fieldKey: 'height',
+				fieldSchema: schema.height,
+				fieldDefault: schema.height.default,
+				propStatus: {
+					status: 'static',
+					keyframeDisplayOffsetAdjustment: null,
+					codeValue: 0.4,
+				},
+				value: 0.4,
+			},
+			rotation: {
+				fieldKey: 'rotation',
+				fieldSchema: schema.rotation,
+				fieldDefault: schema.rotation.default,
+				propStatus: {
+					status: 'static',
+					keyframeDisplayOffsetAdjustment: null,
+					codeValue: 90,
+				},
+				value: 90,
+			},
+			start: {
+				fieldKey: 'start',
+				fieldSchema: schema.start,
+				fieldDefault: schema.start.default,
+				propStatus: {
+					status: 'static',
+					keyframeDisplayOffsetAdjustment: null,
+					codeValue: 0.5,
+				},
+				value: 0.5,
+			},
+		},
+		fieldDefault: schema.center.default,
+		fieldKey: 'center',
+		fieldSchema: schema.center,
+		isSelected: true,
+		nodePath,
+		propStatus: {
+			status: 'static',
+			keyframeDisplayOffsetAdjustment: null,
+			codeValue: [0.5, 0.5],
+		},
+		schema,
+		sourceFrame: 0,
+		value: [0.5, 0.5],
+	} as unknown as SelectedOutlineUvHandle;
+
+	const controls = getUvEllipseInteractiveControls({
+		handles: [handle],
+		points,
+	});
+
+	expect(controls).toHaveLength(1);
+	expect(controls[0].center).toEqual({x: 50, y: 50});
+	expect(controls[0].resize[0].axis).toBe('width');
+	expect(controls[0].resize[0].position.x).toBeCloseTo(50);
+	expect(controls[0].resize[0].position.y).toBeCloseTo(80);
+	expect(controls[0].resize[1].axis).toBe('height');
+	expect(controls[0].resize[1].position.x).toBeCloseTo(30);
+	expect(controls[0].resize[1].position.y).toBeCloseTo(50);
+	expect(controls[0].rotationControl?.position.x).toBeCloseTo(22);
+	expect(controls[0].rotationControl?.position.y).toBeCloseTo(50);
+	expect(controls[0].startControl?.position.x).toBeCloseTo(50);
+	expect(controls[0].startControl?.position.y).toBeCloseTo(65);
+});
+
+test('UV ellipse interactive controls rotate numeric fields in pixel space', () => {
+	const points = [
+		{x: 0, y: 0},
+		{x: 200, y: 0},
+		{x: 200, y: 100},
+		{x: 0, y: 100},
+	] as const;
+	const nodePath = makeKey(['body', 0]);
+	const schema = {
+		center: {
+			type: 'uv-coordinate',
+			default: [0.5, 0.5],
+			visual: {
+				type: 'ellipse',
+				width: 'width',
+				height: 'height',
+				rotation: 'rotation',
+				innerScale: 'start',
+			},
+		},
+		width: {
+			type: 'number',
+			default: 0.6,
+			hiddenFromList: false,
+		},
+		height: {
+			type: 'number',
+			default: 0.4,
+			hiddenFromList: false,
+		},
+		rotation: {
+			type: 'rotation-degrees',
+			default: 90,
+		},
+		start: {
+			type: 'number',
+			default: 0.5,
+			hiddenFromList: false,
+		},
+	} as const satisfies InteractivitySchema;
+	const handle = {
+		clientId: 'client-id',
+		effectIndex: 0,
+		effectValues: {
+			center: [0.5, 0.5],
+			width: 0.6,
+			height: 0.4,
+			rotation: 90,
+			start: 0.5,
+		},
+		ellipseControls: {
+			width: {
+				fieldKey: 'width',
+				fieldSchema: schema.width,
+				fieldDefault: schema.width.default,
+				propStatus: {
+					status: 'static',
+					keyframeDisplayOffsetAdjustment: null,
+					codeValue: 0.6,
+				},
+				value: 0.6,
+			},
+			height: {
+				fieldKey: 'height',
+				fieldSchema: schema.height,
+				fieldDefault: schema.height.default,
+				propStatus: {
+					status: 'static',
+					keyframeDisplayOffsetAdjustment: null,
+					codeValue: 0.4,
+				},
+				value: 0.4,
+			},
+			rotation: {
+				fieldKey: 'rotation',
+				fieldSchema: schema.rotation,
+				fieldDefault: schema.rotation.default,
+				propStatus: {
+					status: 'static',
+					keyframeDisplayOffsetAdjustment: null,
+					codeValue: 90,
+				},
+				value: 90,
+			},
+			start: {
+				fieldKey: 'start',
+				fieldSchema: schema.start,
+				fieldDefault: schema.start.default,
+				propStatus: {
+					status: 'static',
+					keyframeDisplayOffsetAdjustment: null,
+					codeValue: 0.5,
+				},
+				value: 0.5,
+			},
+		},
+		fieldDefault: schema.center.default,
+		fieldKey: 'center',
+		fieldSchema: schema.center,
+		isSelected: true,
+		nodePath,
+		propStatus: {
+			status: 'static',
+			keyframeDisplayOffsetAdjustment: null,
+			codeValue: [0.5, 0.5],
+		},
+		schema,
+		sourceFrame: 0,
+		value: [0.5, 0.5],
+	} as unknown as SelectedOutlineUvHandle;
+
+	const controls = getUvEllipseInteractiveControls({
+		dimensions: {width: 200, height: 100},
+		handles: [handle],
+		points,
+	});
+
+	expect(controls).toHaveLength(1);
+	expect(controls[0].resize[0].position.x).toBeCloseTo(100);
+	expect(controls[0].resize[0].position.y).toBeCloseTo(110);
+	expect(controls[0].resize[1].position.x).toBeCloseTo(80);
+	expect(controls[0].resize[1].position.y).toBeCloseTo(50);
+	expect(controls[0].startControl?.position.x).toBeCloseTo(100);
+	expect(controls[0].startControl?.position.y).toBeCloseTo(80);
+});
+
+const getUvHandlesForSelectedEffectChild = (selectedFieldKey: string) => {
+	const sequenceNodePathInfo = makeNodePathInfo(['body', 0], []);
+	const effectPropNodePathInfo = makeNodePathInfo(
+		['body', 0],
+		['effects', '0', selectedFieldKey],
+	);
+	const nodePath = sequenceNodePathInfo.sequenceSubscriptionKey;
+	const effectSchema = {
+		start: {
+			type: 'uv-coordinate',
+			default: [0, 0],
+			visual: {
+				type: 'line',
+				to: 'end',
+			},
+		},
+		end: {
+			type: 'uv-coordinate',
+			default: [1, 1],
+		},
+		dotSize: {
+			type: 'number',
+			default: 10,
+			hiddenFromList: false,
+		},
+	} as const satisfies InteractivitySchema;
+	const propStatuses: PropStatuses = {
+		[Internals.makeSequencePropsSubscriptionKey(nodePath)]: {
+			durationDependentKeyframes: null,
+			effectsSource: 'editable',
+			canUpdate: true,
+			props: {},
+			effects: [
+				{
+					canUpdate: true,
+					effectIndex: 0,
+					callee: 'testEffect',
+					importPath: null,
+					hasUnlistedParams: false,
+					props: {
+						start: {
+							status: 'static',
+							keyframeDisplayOffsetAdjustment: null,
+							codeValue: [0.2, 0.3],
+						},
+						end: {
+							status: 'static',
+							keyframeDisplayOffsetAdjustment: null,
+							codeValue: [0.8, 0.7],
+						},
+						dotSize: {
+							status: 'static',
+							keyframeDisplayOffsetAdjustment: null,
+							codeValue: 10,
+						},
+					},
+				},
+			],
+		},
+	};
+
+	return getSelectedUvHandles({
+		propStatuses,
+		clientId: 'client-id',
+		getEffectDragOverrides: () => ({}),
+		nodePath,
+		selectedEffects: getSelectedEffectFieldsBySequenceKey([
+			{
+				type: 'sequence-effect-prop',
+				nodePathInfo: effectPropNodePathInfo,
+				i: 0,
+				key: selectedFieldKey,
+			},
+		]).get(getTimelineSequenceSelectionKey(sequenceNodePathInfo)),
+		sequence: {
+			effects: [{schema: effectSchema}],
+		} as unknown as TSequence,
+		sourceFrame: 0,
+	});
+};
+
+test('UV handles include connected coordinates when selecting one coordinate', () => {
+	const handles = getUvHandlesForSelectedEffectChild('start');
+
+	expect(
+		handles.map((handle) => ({
+			fieldKey: handle.fieldKey,
+			isSelected: handle.isSelected,
+			value: handle.value,
+		})),
+	).toEqual([
+		{fieldKey: 'start', isSelected: true, value: [0.2, 0.3]},
+		{fieldKey: 'end', isSelected: false, value: [0.8, 0.7]},
+	]);
+	expect(
+		getUvHandleConnectionLines({
+			points: [
+				{x: 0, y: 0},
+				{x: 100, y: 0},
+				{x: 100, y: 100},
+				{x: 0, y: 100},
+			],
+			handles,
+		}).map((line) => line.key),
+	).toEqual(['0-start-end']);
+});
+
+test('UV handles show for selected non-coordinate effect children', () => {
+	const handles = getUvHandlesForSelectedEffectChild('dotSize');
+
+	expect(
+		handles.map((handle) => ({
+			fieldKey: handle.fieldKey,
+			isSelected: handle.isSelected,
+		})),
+	).toEqual([
+		{fieldKey: 'start', isSelected: false},
+		{fieldKey: 'end', isSelected: false},
+	]);
+});
+
+test('UV handle selection targets the matching effect property', () => {
+	const sequenceNodePathInfo = makeNodePathInfo(['body', 0], []);
+
+	expect(
+		getSelectedOutlineUvHandleTimelineSelection({
+			effectIndex: 1,
+			fieldKey: 'end',
+			nodePathInfo: sequenceNodePathInfo,
+		}),
+	).toEqual({
+		type: 'sequence-effect-prop',
+		nodePathInfo: {
+			...sequenceNodePathInfo,
+			auxiliaryKeys: ['effects', '1', 'end'],
+		},
+		i: 1,
+		key: 'end',
+	});
+});
+
+test('UV handles are requested for selected effect children', () => {
+	const sequenceNodePathInfo = makeNodePathInfo(['body', 0], []);
+	const effectNodePathInfo = makeNodePathInfo(['body', 0], ['effects', '1']);
+	const effectPropNodePathInfo = makeNodePathInfo(
+		['body', 0],
+		['effects', '1', 'rays'],
+	);
+	const selectedEffects = getSelectedEffectFieldsBySequenceKey([
+		{
+			type: 'sequence-effect-prop',
+			nodePathInfo: effectPropNodePathInfo,
+			i: 1,
+			key: 'rays',
+		},
+	]);
+
+	expect(
+		selectedEffects
+			.get(getTimelineSequenceSelectionKey(sequenceNodePathInfo))
+			?.get(1),
+	).toEqual({
+		allFields: false,
+		fieldKeys: new Set(['rays']),
+	});
+
+	const selectedWholeEffects = getSelectedEffectFieldsBySequenceKey([
+		{type: 'sequence-effect', nodePathInfo: effectNodePathInfo, i: 1},
+	]);
+
+	expect(
+		selectedWholeEffects
+			.get(getTimelineSequenceSelectionKey(sequenceNodePathInfo))
+			?.get(1),
+	).toEqual({
+		allFields: true,
+		fieldKeys: new Set(),
+	});
+});
+
+test('UV handles are requested for selected effect keyframes and easings', () => {
+	const sequenceNodePathInfo = makeNodePathInfo(['body', 0], []);
+	const effectPropNodePathInfo = makeNodePathInfo(
+		['body', 0],
+		['effects', '1', 'rays'],
+	);
+	const sequenceKey = getTimelineSequenceSelectionKey(sequenceNodePathInfo);
+	const selectedEffects = getSelectedEffectFieldsBySequenceKey([
+		{
+			type: 'keyframe',
+			nodePathInfo: effectPropNodePathInfo,
+			frame: 10,
+		},
+		{
+			type: 'easing',
+			nodePathInfo: effectPropNodePathInfo,
+			fromFrame: 10,
+			toFrame: 20,
+			segmentIndex: 0,
+		},
+	]);
+
+	expect(selectedEffects.get(sequenceKey)?.get(1)).toEqual({
+		allFields: false,
+		fieldKeys: new Set(['rays']),
+	});
+});
+
+test('UV handles are requested for keyframed selected effect props', () => {
+	const sequenceNodePathInfo = makeNodePathInfo(['body', 0], []);
+	const effectPropNodePathInfo = makeNodePathInfo(
+		['body', 0],
+		['effects', '0', 'position'],
+	);
+	const nodePath = sequenceNodePathInfo.sequenceSubscriptionKey;
+	const effectSchema = {
+		position: {
+			type: 'uv-coordinate',
+			default: [0, 0],
+		},
+	} as const satisfies InteractivitySchema;
+	const propStatuses: PropStatuses = {
+		[Internals.makeSequencePropsSubscriptionKey(nodePath)]: {
+			durationDependentKeyframes: null,
+			effectsSource: 'editable',
+			canUpdate: true,
+			props: {},
+			effects: [
+				{
+					canUpdate: true,
+					effectIndex: 0,
+					callee: 'testEffect',
+					importPath: null,
+					hasUnlistedParams: false,
+					props: {
+						position: {
+							status: 'keyframed',
+							keyframeSyntax: 'expression',
+							keyframeDisplayOffsetAdjustment: null,
+							interpolationFunction: 'interpolate',
+							keyframes: [
+								{frame: 0, value: [0, 0]},
+								{frame: 100, value: [1, 1]},
+							],
+							easing: [{type: 'linear'}],
+							clamping: {left: 'extend', right: 'extend'},
+							posterize: undefined,
+							output: undefined,
+							outputType: null,
+						},
+					},
+				},
+			],
+		},
+	};
+
+	const handles = getSelectedUvHandles({
+		propStatuses,
+		clientId: 'client-id',
+		getEffectDragOverrides: () => ({}),
+		nodePath,
+		selectedEffects: getSelectedEffectFieldsBySequenceKey([
+			{
+				type: 'sequence-effect-prop',
+				nodePathInfo: effectPropNodePathInfo,
+				i: 0,
+				key: 'position',
+			},
+		]).get(getTimelineSequenceSelectionKey(sequenceNodePathInfo)),
+		sequence: {
+			effects: [{schema: effectSchema}],
+		} as unknown as TSequence,
+		sourceFrame: 50,
+	});
+
+	expect(handles).toHaveLength(1);
+	expect(handles[0].propStatus.status).toBe('keyframed');
+	expect(handles[0].sourceFrame).toBe(50);
+	expect(handles[0].value).toEqual([0.5, 0.5]);
+});
+
+test('UV handles in a parent with a playbackRate callback use the parent clock', () => {
+	const sequenceNodePathInfo = makeNodePathInfo(['body', 0], []);
+	const effectPropNodePathInfo = makeNodePathInfo(
+		['body', 0],
+		['effects', '0', 'position'],
+	);
+	const nodePath = sequenceNodePathInfo.sequenceSubscriptionKey;
+	const effectSchema = {
+		position: {
+			type: 'uv-coordinate',
+			default: [0, 0],
+		},
+	} as const satisfies InteractivitySchema;
+	const {tracks} = EditorInternals.createTimelineCalculator()({
+		sequences: [
+			{
+				...makeTimelineSequence({
+					schema: Internals.sequenceSchema,
+					id: 'parent',
+					overrideId: 'parent',
+				}),
+				playbackRateCurve: {rate: (f) => (f < 20 ? 1 : 2), behavior: 'repeat'},
+			},
+			makeTimelineSequence({
+				schema: {},
+				parentId: 'parent',
+				effects: [{schema: effectSchema}],
+			}),
+		],
+		overrideIdsToNodePaths: {override: nodePath},
+	});
+	const track = tracks.find(({sequence}) => sequence.id === 'sequence');
+	if (!track) throw new Error('Expected the child layer');
+	const propStatuses: PropStatuses = {
+		[Internals.makeSequencePropsSubscriptionKey(nodePath)]: {
+			durationDependentKeyframes: null,
+			effectsSource: 'editable',
+			canUpdate: true,
+			props: {},
+			effects: [
+				{
+					canUpdate: true,
+					effectIndex: 0,
+					callee: 'testEffect',
+					importPath: null,
+					hasUnlistedParams: false,
+					props: {
+						position: {
+							status: 'keyframed',
+							keyframeSyntax: 'expression',
+							keyframeDisplayOffsetAdjustment: null,
+							interpolationFunction: 'interpolate',
+							keyframes: [
+								{frame: 0, value: [0, 0]},
+								{frame: 30, value: [1, 1]},
+							],
+							easing: [{type: 'linear'}],
+							clamping: {left: 'clamp', right: 'clamp'},
+							posterize: undefined,
+							output: undefined,
+							outputType: null,
+						},
+					},
+				},
+			],
+		},
+	};
+
+	// The child's frame 30 plays at frame 25 of the composition.
+	const handles = getSelectedUvHandles({
+		propStatuses,
+		clientId: 'client-id',
+		getEffectDragOverrides: () => ({}),
+		nodePath,
+		selectedEffects: getSelectedEffectFieldsBySequenceKey([
+			{
+				type: 'sequence-effect-prop',
+				nodePathInfo: effectPropNodePathInfo,
+				i: 0,
+				key: 'position',
+			},
+		]).get(getTimelineSequenceSelectionKey(sequenceNodePathInfo)),
+		sequence: track.sequence,
+		sourceFrame: {
+			displayFrame: 25,
+			keyframeDisplayOffset: track.keyframeDisplayOffset,
+			keyframePlaybackRate: track.keyframePlaybackRate,
+		},
+	});
+
+	expect(handles.map(({value}) => value)).toEqual([[1, 1]]);
+});
+
+test('Transform origin easing selection targets the transform origin handle', () => {
+	const transformOriginNodePathInfo = makeNodePathInfo(
+		['body', 0],
+		['controls', 'style', 'transformOrigin'],
+	);
+
+	expect(
+		getSelectedTransformOriginInfo([
+			{
+				type: 'easing',
+				nodePathInfo: transformOriginNodePathInfo,
+				fromFrame: 12,
+				toFrame: 24,
+				segmentIndex: 0,
+			},
+		]),
+	).toEqual({
+		sequenceKey: getTimelineSequenceSelectionKey(transformOriginNodePathInfo),
+		displayFrame: 12,
+	});
+});
+
+test('Crop prop and keyframe selections target crop handles', () => {
+	const cropNodePathInfo = makeNodePathInfo(
+		['body', 0],
+		['controls', 'cropLeft'],
+	);
+	const sequenceKey = getTimelineSequenceSelectionKey(cropNodePathInfo);
+
+	expect(
+		getSelectedCropInfo([
+			{
+				type: 'sequence-prop',
+				nodePathInfo: cropNodePathInfo,
+				key: 'cropLeft',
+			},
+		]),
+	).toEqual({sequenceKey, displayFrame: null});
+	expect(
+		getSelectedCropInfo([
+			{
+				type: 'keyframe',
+				nodePathInfo: cropNodePathInfo,
+				frame: 18,
+			},
+		]),
+	).toEqual({sequenceKey, displayFrame: 18});
+	expect(
+		getSelectedCropInfo([
+			{
+				type: 'sequence-prop',
+				nodePathInfo: cropNodePathInfo,
+				key: 'style.opacity',
+			},
+		]),
+	).toBe(null);
+});
+
+test('Escape moves nested selections up one meaningful level', () => {
+	const sequenceNodePathInfo = makeNodePathInfo(['body', 0], []);
+	const expectedSelection = {
+		type: 'sequence' as const,
+		nodePathInfo: sequenceNodePathInfo,
+	};
+
+	expect(
+		getParentTimelineSelection({
+			type: 'sequence-prop',
+			nodePathInfo: makeNodePathInfo(['body', 0], ['controls', 'cropLeft']),
+			key: 'cropLeft',
+		}),
+	).toEqual(expectedSelection);
+	expect(
+		getParentTimelineSelection({
+			type: 'sequence-effect-prop',
+			nodePathInfo: makeNodePathInfo(['body', 0], ['effects', '0', 'amount']),
+			i: 0,
+			key: 'amount',
+		}),
+	).toEqual(expectedSelection);
+	const rotationNodePathInfo = makeNodePathInfo(
+		['body', 0],
+		['controls', 'style', 'rotate'],
+	);
+	expect(
+		getParentTimelineSelection({
+			type: 'keyframe',
+			nodePathInfo: rotationNodePathInfo,
+			frame: 10,
+		}),
+	).toEqual({
+		type: 'sequence-prop',
+		nodePathInfo: rotationNodePathInfo,
+		key: 'style.rotate',
+	});
+	const cropNodePathInfo = makeNodePathInfo(
+		['body', 0],
+		['controls', 'cropBottom'],
+	);
+	expect(
+		getParentTimelineSelection({
+			type: 'easing',
+			nodePathInfo: cropNodePathInfo,
+			fromFrame: 10,
+			toFrame: 20,
+			segmentIndex: 0,
+		}),
+	).toEqual({
+		type: 'sequence-prop',
+		nodePathInfo: cropNodePathInfo,
+		key: 'cropBottom',
+	});
+	expect(
+		getParentTimelineSelection({
+			type: 'sequence-prop',
+			nodePathInfo: makeNodePathInfo(
+				['body', 0],
+				['controls', 'style', 'opacity'],
+			),
+			key: 'style.opacity',
+		}),
+	).toEqual(expectedSelection);
+	expect(
+		getParentTimelineSelection({
+			type: 'sequence',
+			nodePathInfo: sequenceNodePathInfo,
+		}),
+	).toBe(null);
+});
+
+test('selected sequence keys only include exact sequence selections', () => {
+	const sequenceNodePathInfo = makeNodePathInfo(['body', 0], []);
+	const effectPropNodePathInfo = makeNodePathInfo(
+		['body', 0],
+		['effects', '1', 'rays'],
+	);
+	const sequenceKey = getTimelineSequenceSelectionKey(sequenceNodePathInfo);
+
+	expect(
+		getSelectedSequenceKeys([
+			{
+				type: 'sequence-effect-prop',
+				nodePathInfo: effectPropNodePathInfo,
+				i: 1,
+				key: 'rays',
+			},
+		]).has(sequenceKey),
+	).toBe(false);
+
+	expect(
+		getSelectedSequenceKeys([
+			{type: 'sequence', nodePathInfo: sequenceNodePathInfo},
+		]).has(sequenceKey),
+	).toBe(true);
+});
+
+test('Cmd+A selection only targets selectable timeline sequences', () => {
+	const sequenceNodePathInfo = makeNodePathInfo(['body', 0], []);
+	const effectNodePathInfo = makeNodePathInfo(['body', 1], ['effects', '0']);
+
+	expect(
+		getSelectableTimelineSequenceSelections([
+			{nodePathInfo: null},
+			{nodePathInfo: sequenceNodePathInfo},
+			{nodePathInfo: effectNodePathInfo},
+		]),
+	).toEqual([
+		{
+			type: 'sequence',
+			nodePathInfo: sequenceNodePathInfo,
+		},
+	]);
+});
+
+test('Derived selectable timeline items follow expanded timeline order', () => {
+	const schema = {
+		opacity: {type: 'number', default: 1, hiddenFromList: false},
+	} satisfies InteractivitySchema;
+	const sequenceNodePathInfo = makeNodePathInfo(['body', 0], []);
+	const opacityNodePathInfo = makeNodePathInfo(
+		['body', 0],
+		['controls', 'opacity'],
+	);
+	const nodePath = sequenceNodePathInfo.sequenceSubscriptionKey;
+	const propStatuses = {
+		[Internals.makeSequencePropsSubscriptionKey(nodePath)]: {
+			durationDependentKeyframes: null,
+			effectsSource: 'editable',
+			canUpdate: true,
+			props: {
+				opacity: {
+					status: 'keyframed',
+					keyframeSyntax: 'expression',
+					keyframeDisplayOffsetAdjustment: null,
+					interpolationFunction: 'interpolate',
+					keyframes: [
+						{frame: 10, value: 0},
+						{frame: 20, value: 1},
+					],
+					easing: [{type: 'linear'}],
+					clamping: {left: 'extend', right: 'extend'},
+					posterize: undefined,
+					output: undefined,
+					outputType: null,
+				},
+			},
+			effects: [],
+		},
+	} satisfies PropStatuses;
+
+	expect(
+		getSelectableTimelineItems({
+			getDragOverrides: () => ({}),
+			getEffectDragOverrides: () => ({}),
+			getIsExpanded: () => true,
+			propStatuses,
+			selectedItems: [],
+			timeline: [
+				{
+					cascadedStart: 0,
+					localStart: 0,
+					parentVisibleStart: 0,
+					parentVisibleEnd: null,
+					depth: 0,
+					keyframeDisplayOffset: 0,
+					keyframePlaybackRate: 1,
+					nodePathInfo: sequenceNodePathInfo,
+					sequence: {
+						...makeTimelineSequence({schema}),
+						loopDisplay: undefined,
+						timelineClock: null,
+					},
+					sequenceFrameOffset: 0,
+				},
+			],
+			timelinePosition: 10,
+		}).map(getTimelineSelectionKey),
+	).toEqual([
+		getTimelineSelectionKey({
+			type: 'sequence',
+			nodePathInfo: sequenceNodePathInfo,
+		}),
+		getTimelineSelectionKey({
+			type: 'sequence-prop',
+			nodePathInfo: opacityNodePathInfo,
+			key: 'opacity',
+		}),
+		getTimelineSelectionKey({
+			type: 'easing',
+			nodePathInfo: opacityNodePathInfo,
+			fromFrame: 10,
+			toFrame: 20,
+			segmentIndex: 0,
+		}),
+		getTimelineSelectionKey({
+			type: 'keyframe',
+			nodePathInfo: opacityNodePathInfo,
+			frame: 10,
+		}),
+		getTimelineSelectionKey({
+			type: 'keyframe',
+			nodePathInfo: opacityNodePathInfo,
+			frame: 20,
+		}),
+	]);
+});
+
+test('Backspace reset targets multiple selected sequence props', () => {
+	const calculate = EditorInternals.createTimelineCalculator();
+	const schema = {
+		opacity: {type: 'number', default: 1, hiddenFromList: false},
+		'style.rotate': {type: 'rotation-css', default: '0deg'},
+	} satisfies InteractivitySchema;
+	const opacityNodePathInfo = makeNodePathInfo(
+		['body', 0],
+		['controls', 'opacity'],
+	);
+	const rotateNodePathInfo = makeNodePathInfo(
+		['body', 0],
+		['controls', 'style.rotate'],
+	);
+	const nodePath = opacityNodePathInfo.sequenceSubscriptionKey;
+	const propStatuses = {
+		[Internals.makeSequencePropsSubscriptionKey(nodePath)]: {
+			durationDependentKeyframes: null,
+			effectsSource: 'editable',
+			canUpdate: true,
+			props: {
+				opacity: {
+					status: 'static',
+					keyframeDisplayOffsetAdjustment: null,
+					codeValue: 0.5,
+				},
+				'style.rotate': {
+					status: 'static',
+					keyframeDisplayOffsetAdjustment: null,
+					codeValue: '45deg',
+				},
+			},
+			effects: [],
+		},
+	} satisfies PropStatuses;
+
+	const resetTargets = getTimelinePropResetTargets({
+		selections: [
+			{
+				type: 'sequence-prop',
+				nodePathInfo: opacityNodePathInfo,
+				key: 'opacity',
+			},
+			{
+				type: 'sequence-prop',
+				nodePathInfo: rotateNodePathInfo,
+				key: 'style.rotate',
+			},
+		],
+		tracks: calculate({
+			sequences: [makeTimelineSequence({schema})],
+			overrideIdsToNodePaths: {override: nodePath},
+		}).tracks,
+		propStatuses,
+	});
+
+	expect(resetTargets?.map((target) => target.fieldKey)).toEqual([
+		'opacity',
+		'style.rotate',
+	]);
+	expect(resetTargets?.map((target) => target.value)).toEqual([1, '0deg']);
+});
+
+test('Backspace reset targets stroke with the SVG default', () => {
+	const calculate = EditorInternals.createTimelineCalculator();
+	const schema = {
+		stroke: {type: 'color', default: 'none'},
+	} satisfies InteractivitySchema;
+	const strokeNodePathInfo = makeNodePathInfo(
+		['body', 0],
+		['controls', 'stroke'],
+	);
+	const nodePath = strokeNodePathInfo.sequenceSubscriptionKey;
+	const propStatuses = {
+		[Internals.makeSequencePropsSubscriptionKey(nodePath)]: {
+			durationDependentKeyframes: null,
+			effectsSource: 'editable',
+			canUpdate: true,
+			props: {
+				stroke: {
+					status: 'static',
+					keyframeDisplayOffsetAdjustment: null,
+					codeValue: '#ff0000',
+				},
+			},
+			effects: [],
+		},
+	} satisfies PropStatuses;
+
+	const resetTargets = getTimelinePropResetTargets({
+		selections: [
+			{
+				type: 'sequence-prop',
+				nodePathInfo: strokeNodePathInfo,
+				key: 'stroke',
+			},
+		],
+		tracks: calculate({
+			sequences: [makeTimelineSequence({schema})],
+			overrideIdsToNodePaths: {override: nodePath},
+		}).tracks,
+		propStatuses,
+	});
+
+	expect(resetTargets).toEqual([
+		{
+			type: 'sequence-prop',
+			fileName: '/project/src/Comp.tsx',
+			nodePath,
+			fieldKey: 'stroke',
+			value: 'none',
+			defaultValue: '"none"',
+			schema,
+		},
+	]);
+});
+
+test('Backspace reset targets border radius with the CSS default', () => {
+	const calculate = EditorInternals.createTimelineCalculator();
+	const radiusNodePathInfo = makeNodePathInfo(
+		['body', 0],
+		['controls', 'style.borderRadius'],
+	);
+	const nodePath = radiusNodePathInfo.sequenceSubscriptionKey;
+	const propStatuses = {
+		[Internals.makeSequencePropsSubscriptionKey(nodePath)]: {
+			durationDependentKeyframes: null,
+			effectsSource: 'editable',
+			canUpdate: true,
+			props: {
+				'style.borderRadius': {
+					status: 'static',
+					keyframeDisplayOffsetAdjustment: null,
+					codeValue: 24,
+				},
+			},
+			effects: [],
+		},
+	} satisfies PropStatuses;
+
+	const resetTargets = getTimelinePropResetTargets({
+		selections: [
+			{
+				type: 'sequence-prop',
+				nodePathInfo: radiusNodePathInfo,
+				key: 'style.borderRadius',
+			},
+		],
+		tracks: calculate({
+			sequences: [
+				makeTimelineSequence({schema: NoReactInternals.sequenceSchema}),
+			],
+			overrideIdsToNodePaths: {override: nodePath},
+		}).tracks,
+		propStatuses,
+	});
+
+	expect(resetTargets).toEqual([
+		{
+			type: 'sequence-prop',
+			fileName: '/project/src/Comp.tsx',
+			nodePath,
+			fieldKey: 'style.borderRadius',
+			value: 0,
+			defaultValue: '0',
+			schema: NoReactInternals.sequenceSchema,
+		},
+	]);
+});
+
+test('Backspace reset targets selected keyframed sequence props', () => {
+	const calculate = EditorInternals.createTimelineCalculator();
+	const schema = {
+		opacity: {type: 'number', default: 1, hiddenFromList: false},
+	} satisfies InteractivitySchema;
+	const opacityNodePathInfo = makeNodePathInfo(
+		['body', 0],
+		['controls', 'opacity'],
+	);
+	const nodePath = opacityNodePathInfo.sequenceSubscriptionKey;
+	const propStatuses = {
+		[Internals.makeSequencePropsSubscriptionKey(nodePath)]: {
+			durationDependentKeyframes: null,
+			effectsSource: 'editable',
+			canUpdate: true,
+			props: {
+				opacity: {
+					status: 'keyframed',
+					keyframeSyntax: 'expression',
+					keyframeDisplayOffsetAdjustment: null,
+					interpolationFunction: 'interpolate',
+					keyframes: [
+						{frame: 0, value: 0},
+						{frame: 20, value: 0.5},
+					],
+					easing: [{type: 'linear'}],
+					clamping: {left: 'extend', right: 'extend'},
+					posterize: undefined,
+					output: undefined,
+					outputType: null,
+				},
+			},
+			effects: [],
+		},
+	} satisfies PropStatuses;
+
+	const resetTargets = getTimelinePropResetTargets({
+		selections: [
+			{
+				type: 'sequence-prop',
+				nodePathInfo: opacityNodePathInfo,
+				key: 'opacity',
+			},
+		],
+		tracks: calculate({
+			sequences: [makeTimelineSequence({schema})],
+			overrideIdsToNodePaths: {override: nodePath},
+		}).tracks,
+		propStatuses,
+	});
+
+	expect(resetTargets).toEqual([
+		{
+			type: 'sequence-prop',
+			fileName: '/project/src/Comp.tsx',
+			nodePath,
+			fieldKey: 'opacity',
+			value: 1,
+			defaultValue: '1',
+			schema,
+		},
+	]);
+});
+
+test('Backspace reset skips selected computed sequence props with defaults', () => {
+	const calculate = EditorInternals.createTimelineCalculator();
+	const schema = {
+		'style.scale': {type: 'scale', default: 1, max: 100},
+	} satisfies InteractivitySchema;
+	const scaleNodePathInfo = makeNodePathInfo(
+		['body', 0],
+		['controls', 'style.scale'],
+	);
+	const nodePath = scaleNodePathInfo.sequenceSubscriptionKey;
+	const propStatuses = {
+		[Internals.makeSequencePropsSubscriptionKey(nodePath)]: {
+			durationDependentKeyframes: null,
+			effectsSource: 'editable',
+			canUpdate: true,
+			props: {
+				'style.scale': {
+					status: 'computed',
+				},
+			},
+			effects: [],
+		},
+	} satisfies PropStatuses;
+
+	const resetTargets = getTimelinePropResetTargets({
+		selections: [
+			{
+				type: 'sequence-prop',
+				nodePathInfo: scaleNodePathInfo,
+				key: 'style.scale',
+			},
+		],
+		tracks: calculate({
+			sequences: [makeTimelineSequence({schema})],
+			overrideIdsToNodePaths: {override: nodePath},
+		}).tracks,
+		propStatuses,
+	});
+
+	expect(resetTargets).toEqual([]);
+});
+
+test('Backspace reset targets flattened built-in keyframed sequence style props', () => {
+	const calculate = EditorInternals.createTimelineCalculator();
+	const opacityNodePathInfo = makeNodePathInfo(
+		['body', 0],
+		['controls', 'style.opacity'],
+	);
+	const nodePath = opacityNodePathInfo.sequenceSubscriptionKey;
+	const propStatuses = {
+		[Internals.makeSequencePropsSubscriptionKey(nodePath)]: {
+			durationDependentKeyframes: null,
+			effectsSource: 'editable',
+			canUpdate: true,
+			props: {
+				'style.opacity': {
+					status: 'keyframed',
+					keyframeSyntax: 'expression',
+					keyframeDisplayOffsetAdjustment: null,
+					interpolationFunction: 'interpolate',
+					keyframes: [
+						{frame: 0, value: 0},
+						{frame: 20, value: 0.5},
+					],
+					easing: [{type: 'linear'}],
+					clamping: {left: 'extend', right: 'extend'},
+					posterize: undefined,
+					output: undefined,
+					outputType: null,
+				},
+			},
+			effects: [],
+		},
+	} satisfies PropStatuses;
+
+	const resetTargets = getTimelinePropResetTargets({
+		selections: [
+			{
+				type: 'sequence-prop',
+				nodePathInfo: opacityNodePathInfo,
+				key: 'style.opacity',
+			},
+		],
+		tracks: calculate({
+			sequences: [
+				makeTimelineSequence({schema: NoReactInternals.sequenceSchema}),
+			],
+			overrideIdsToNodePaths: {override: nodePath},
+		}).tracks,
+		propStatuses,
+	});
+
+	expect(resetTargets).toEqual([
+		{
+			type: 'sequence-prop',
+			fileName: '/project/src/Comp.tsx',
+			nodePath,
+			fieldKey: 'style.opacity',
+			value: 1,
+			defaultValue: '1',
+			schema: NoReactInternals.sequenceSchema,
+		},
+	]);
+});
+
+test('Backspace reset skips keyframed sequence props without defaults', () => {
+	const calculate = EditorInternals.createTimelineCalculator();
+	const schema = {
+		opacity: {type: 'number', default: undefined, hiddenFromList: false},
+	} satisfies InteractivitySchema;
+	const opacityNodePathInfo = makeNodePathInfo(
+		['body', 0],
+		['controls', 'opacity'],
+	);
+	const nodePath = opacityNodePathInfo.sequenceSubscriptionKey;
+	const propStatuses = {
+		[Internals.makeSequencePropsSubscriptionKey(nodePath)]: {
+			durationDependentKeyframes: null,
+			effectsSource: 'editable',
+			canUpdate: true,
+			props: {
+				opacity: {
+					status: 'keyframed',
+					keyframeSyntax: 'expression',
+					keyframeDisplayOffsetAdjustment: null,
+					interpolationFunction: 'interpolate',
+					keyframes: [
+						{frame: 0, value: 0},
+						{frame: 20, value: 0.5},
+					],
+					easing: [{type: 'linear'}],
+					clamping: {left: 'extend', right: 'extend'},
+					posterize: undefined,
+					output: undefined,
+					outputType: null,
+				},
+			},
+			effects: [],
+		},
+	} satisfies PropStatuses;
+
+	const resetTargets = getTimelinePropResetTargets({
+		selections: [
+			{
+				type: 'sequence-prop',
+				nodePathInfo: opacityNodePathInfo,
+				key: 'opacity',
+			},
+		],
+		tracks: calculate({
+			sequences: [makeTimelineSequence({schema})],
+			overrideIdsToNodePaths: {override: nodePath},
+		}).tracks,
+		propStatuses,
+	});
+
+	expect(resetTargets).toEqual([]);
+});
+
+test('Selected outline active schema exposes default Sequence translate controls', () => {
+	const activeSchema = getSelectedOutlineActiveSchema({
+		schema: NoReactInternals.sequenceSchema,
+		currentRuntimeValueDotNotation: {
+			layout: undefined,
+			'style.translate': undefined,
+		},
+		dragOverrides: {},
+		propStatus: {
+			layout: {
+				status: 'static',
+				keyframeDisplayOffsetAdjustment: null,
+				codeValue: undefined,
+			},
+			'style.translate': {
+				status: 'static',
+				keyframeDisplayOffsetAdjustment: null,
+				codeValue: undefined,
+			},
+		},
+		frame: 0,
+	});
+
+	const translateField = activeSchema['style.translate'];
+	expect(translateField?.type).toBe('translate');
+	if (translateField?.type !== 'translate') {
+		throw new Error('Expected style.translate to be active');
+	}
+
+	expect(translateField.default).toBe('0px 0px');
+});
+
+test('Selected outline rotation corners use the outline corners and center', () => {
+	const points = [
+		{x: 0, y: 0},
+		{x: 100, y: 0},
+		{x: 100, y: 50},
+		{x: 0, y: 50},
+	] as const;
+	const topRight = getSelectedOutlineRotationCornerInfo(points, 'top-right');
+
+	expect(topRight.point).toEqual({x: 100, y: 0});
+	expect(topRight.center).toEqual({x: 50, y: 25});
+	expect(topRight.cursor).toContain('data:image/svg+xml');
+	expect(decodeURIComponent(topRight.cursor)).toContain(
+		'<svg width="24" height="24"',
+	);
+	expect(topRight.cursor).toContain('") 12 12, alias');
+});
+
+test('Selected outline controls adapt to the screen-space outline size', () => {
+	const normal = getSelectedOutlineControlLayout([
+		{x: 0, y: 0},
+		{x: 100, y: 0},
+		{x: 100, y: 50},
+		{x: 0, y: 50},
+	]);
+	const small = getSelectedOutlineControlLayout([
+		{x: 0, y: 0},
+		{x: 24, y: 0},
+		{x: 24, y: 24},
+		{x: 0, y: 24},
+	]);
+	const tiny = getSelectedOutlineControlLayout([
+		{x: 0, y: 0},
+		{x: 8, y: 0},
+		{x: 8, y: 8},
+		{x: 0, y: 8},
+	]);
+	const thin = getSelectedOutlineControlLayout([
+		{x: 0, y: 0},
+		{x: 8, y: 0},
+		{x: 8, y: 40},
+		{x: 0, y: 40},
+	]);
+	const flat = getSelectedOutlineControlLayout([
+		{x: 0, y: 0},
+		{x: 40, y: 0},
+		{x: 40, y: 8},
+		{x: 0, y: 8},
+	]);
+
+	expect(normal.scaleEdges).toEqual(['top', 'right', 'bottom', 'left']);
+	expect(normal.scaleHitWidth).toEqual({horizontal: 9, vertical: 9});
+	expect(normal.rotationHandleRadius).toBe(6.75);
+	expect(normal.rotationCorners).toHaveLength(4);
+	expect(normal.rotationCorners[0].point.x).toBeCloseTo(-4.773);
+	expect(normal.rotationCorners[0].point.y).toBeCloseTo(-4.773);
+	expect(small.scaleHitWidth).toEqual({horizontal: 4.5, vertical: 4.5});
+	expect(small.rotationHandleRadius).toBe(3.375);
+	expect(small.rotationCorners).toHaveLength(4);
+	expect(tiny.scaleEdges).toEqual([]);
+	expect(tiny.rotationCorners).toEqual([]);
+	expect(thin.scaleEdges).toEqual(['top', 'bottom']);
+	expect(thin.scaleHitWidth).toEqual({horizontal: 9, vertical: 4.5});
+	expect(thin.rotationCorners).toEqual([]);
+	expect(flat.scaleEdges).toEqual(['right', 'left']);
+	expect(flat.scaleHitWidth).toEqual({horizontal: 4.5, vertical: 9});
+	expect(flat.rotationCorners).toEqual([]);
+});
+
+test('Selected outline rotation cursors use the outline rotation', () => {
+	const points = [
+		{x: 0, y: 0},
+		{x: 100, y: 0},
+		{x: 100, y: 100},
+		{x: 0, y: 100},
+	] as const;
+
+	expect(
+		getSelectedOutlineRotationCornerInfo(points, 'top-left').cursorDegrees,
+	).toBe(270);
+	expect(
+		getSelectedOutlineRotationCornerInfo(points, 'top-right').cursorDegrees,
+	).toBe(0);
+	expect(
+		getSelectedOutlineRotationCornerInfo(points, 'bottom-right').cursorDegrees,
+	).toBe(90);
+	expect(
+		getSelectedOutlineRotationCornerInfo(points, 'bottom-left').cursorDegrees,
+	).toBe(180);
+});
+
+test('Selected outline rotation cursor angle is independent from aspect ratio', () => {
+	const points = [
+		{x: 0, y: 0},
+		{x: 160, y: 0},
+		{x: 160, y: 90},
+		{x: 0, y: 90},
+	] as const;
+
+	expect(
+		getSelectedOutlineRotationCornerInfo(points, 'top-right').cursorDegrees,
+	).toBe(0);
+	expect(
+		getSelectedOutlineRotationCornerInfo(points, 'bottom-left').cursorDegrees,
+	).toBe(180);
+});
+
+test('Backspace reset targets selected effect props', () => {
+	const calculate = EditorInternals.createTimelineCalculator();
+	const schema = {} satisfies InteractivitySchema;
+	const effectSchema = {
+		intensity: {type: 'number', default: 0, hiddenFromList: false},
+	} satisfies InteractivitySchema;
+	const nodePathInfo = makeNodePathInfo(
+		['body', 0],
+		['effects', '0', 'intensity'],
+	);
+	const nodePath = nodePathInfo.sequenceSubscriptionKey;
+	const propStatuses = {
+		[Internals.makeSequencePropsSubscriptionKey(nodePath)]: {
+			durationDependentKeyframes: null,
+			effectsSource: 'editable',
+			canUpdate: true,
+			props: {},
+			effects: [
+				{
+					canUpdate: true,
+					callee: 'effect',
+					importPath: null,
+					hasUnlistedParams: false,
+					effectIndex: 0,
+					props: {
+						intensity: {
+							status: 'static',
+							keyframeDisplayOffsetAdjustment: null,
+							codeValue: 10,
+						},
+					},
+				},
+			],
+		},
+	} satisfies PropStatuses;
+
+	const resetTargets = getTimelinePropResetTargets({
+		selections: [
+			{
+				type: 'sequence-effect-prop',
+				nodePathInfo,
+				i: 0,
+				key: 'intensity',
+			},
+		],
+		tracks: calculate({
+			sequences: [
+				makeTimelineSequence({
+					schema,
+					effects: [{schema: effectSchema}],
+				}),
+			],
+			overrideIdsToNodePaths: {override: nodePath},
+		}).tracks,
+		propStatuses,
+	});
+
+	expect(resetTargets).toEqual([
+		{
+			type: 'effect-prop',
+			fileName: '/project/src/Comp.tsx',
+			nodePath,
+			effectIndex: 0,
+			fieldKey: 'intensity',
+			value: 0,
+			defaultValue: '0',
+			schema: effectSchema,
+		},
+	]);
+});
+
+test('Backspace reset targets active enum variant effect props', () => {
+	const calculate = EditorInternals.createTimelineCalculator();
+	const schema = {} satisfies InteractivitySchema;
+	const effectSchema = {
+		colorMode: {
+			type: 'enum',
+			default: 'solid' as const,
+			variants: {
+				solid: {
+					dotColor: {
+						type: 'color',
+						default: 'red',
+					},
+				},
+				source: {},
+			},
+		},
+	} satisfies InteractivitySchema;
+	const nodePathInfo = makeNodePathInfo(
+		['body', 0],
+		['effects', '0', 'dotColor'],
+	);
+	const nodePath = nodePathInfo.sequenceSubscriptionKey;
+	const propStatuses = {
+		[Internals.makeSequencePropsSubscriptionKey(nodePath)]: {
+			durationDependentKeyframes: null,
+			effectsSource: 'editable',
+			canUpdate: true,
+			props: {},
+			effects: [
+				{
+					canUpdate: true,
+					callee: 'effect',
+					importPath: null,
+					hasUnlistedParams: false,
+					effectIndex: 0,
+					props: {
+						colorMode: {
+							status: 'static',
+							keyframeDisplayOffsetAdjustment: null,
+							codeValue: 'solid',
+						},
+						dotColor: {
+							status: 'static',
+							keyframeDisplayOffsetAdjustment: null,
+							codeValue: 'blue',
+						},
+					},
+				},
+			],
+		},
+	} satisfies PropStatuses;
+
+	const resetTargets = getTimelinePropResetTargets({
+		selections: [
+			{
+				type: 'sequence-effect-prop',
+				nodePathInfo,
+				i: 0,
+				key: 'dotColor',
+			},
+		],
+		tracks: calculate({
+			sequences: [
+				makeTimelineSequence({
+					schema,
+					effects: [{schema: effectSchema}],
+				}),
+			],
+			overrideIdsToNodePaths: {override: nodePath},
+		}).tracks,
+		propStatuses,
+	});
+
+	expect(resetTargets).toEqual([
+		{
+			type: 'effect-prop',
+			fileName: '/project/src/Comp.tsx',
+			nodePath,
+			effectIndex: 0,
+			fieldKey: 'dotColor',
+			value: 'red',
+			defaultValue: '"red"',
+			schema: effectSchema,
+		},
+	]);
+});
+
+test('Backspace reset targets selected static blur radius with default', () => {
+	const calculate = EditorInternals.createTimelineCalculator();
+	const schema = {} satisfies InteractivitySchema;
+	const effectSchema = {
+		radius: {type: 'number', default: 40, hiddenFromList: false},
+	} satisfies InteractivitySchema;
+	const nodePathInfo = makeNodePathInfo(
+		['body', 0],
+		['effects', '0', 'radius'],
+	);
+	const nodePath = nodePathInfo.sequenceSubscriptionKey;
+	const propStatuses = {
+		[Internals.makeSequencePropsSubscriptionKey(nodePath)]: {
+			durationDependentKeyframes: null,
+			effectsSource: 'editable',
+			canUpdate: true,
+			props: {},
+			effects: [
+				{
+					canUpdate: true,
+					callee: 'blur',
+					importPath: null,
+					hasUnlistedParams: false,
+					effectIndex: 0,
+					props: {
+						radius: {
+							status: 'static',
+							keyframeDisplayOffsetAdjustment: null,
+							codeValue: 24,
+						},
+					},
+				},
+			],
+		},
+	} satisfies PropStatuses;
+
+	const resetTargets = getTimelinePropResetTargets({
+		selections: [
+			{
+				type: 'sequence-effect-prop',
+				nodePathInfo,
+				i: 0,
+				key: 'radius',
+			},
+		],
+		tracks: calculate({
+			sequences: [
+				makeTimelineSequence({
+					schema,
+					effects: [{schema: effectSchema}],
+				}),
+			],
+			overrideIdsToNodePaths: {override: nodePath},
+		}).tracks,
+		propStatuses,
+	});
+
+	expect(resetTargets).toEqual([
+		{
+			type: 'effect-prop',
+			fileName: '/project/src/Comp.tsx',
+			nodePath,
+			effectIndex: 0,
+			fieldKey: 'radius',
+			value: 40,
+			defaultValue: '40',
+			schema: effectSchema,
+		},
+	]);
+});
+
+test('Backspace reset targets selected keyframed effect props', () => {
+	const calculate = EditorInternals.createTimelineCalculator();
+	const schema = {} satisfies InteractivitySchema;
+	const effectSchema = {
+		intensity: {type: 'number', default: 0, hiddenFromList: false},
+	} satisfies InteractivitySchema;
+	const nodePathInfo = makeNodePathInfo(
+		['body', 0],
+		['effects', '0', 'intensity'],
+	);
+	const nodePath = nodePathInfo.sequenceSubscriptionKey;
+	const propStatuses = {
+		[Internals.makeSequencePropsSubscriptionKey(nodePath)]: {
+			durationDependentKeyframes: null,
+			effectsSource: 'editable',
+			canUpdate: true,
+			props: {},
+			effects: [
+				{
+					canUpdate: true,
+					callee: 'effect',
+					importPath: null,
+					hasUnlistedParams: false,
+					effectIndex: 0,
+					props: {
+						intensity: {
+							status: 'keyframed',
+							keyframeSyntax: 'expression',
+							keyframeDisplayOffsetAdjustment: null,
+							interpolationFunction: 'interpolate',
+							keyframes: [
+								{frame: 0, value: 10},
+								{frame: 20, value: 20},
+							],
+							easing: [{type: 'linear'}],
+							clamping: {left: 'extend', right: 'extend'},
+							posterize: undefined,
+							output: undefined,
+							outputType: null,
+						},
+					},
+				},
+			],
+		},
+	} satisfies PropStatuses;
+
+	const resetTargets = getTimelinePropResetTargets({
+		selections: [
+			{
+				type: 'sequence-effect-prop',
+				nodePathInfo,
+				i: 0,
+				key: 'intensity',
+			},
+		],
+		tracks: calculate({
+			sequences: [
+				makeTimelineSequence({
+					schema,
+					effects: [{schema: effectSchema}],
+				}),
+			],
+			overrideIdsToNodePaths: {override: nodePath},
+		}).tracks,
+		propStatuses,
+	});
+
+	expect(resetTargets).toEqual([
+		{
+			type: 'effect-prop',
+			fileName: '/project/src/Comp.tsx',
+			nodePath,
+			effectIndex: 0,
+			fieldKey: 'intensity',
+			value: 0,
+			defaultValue: '0',
+			schema: effectSchema,
+		},
+	]);
+});
+
+test('Backspace reset skips keyframed effect props without defaults', () => {
+	const calculate = EditorInternals.createTimelineCalculator();
+	const schema = {} satisfies InteractivitySchema;
+	const effectSchema = {
+		intensity: {type: 'number', default: undefined, hiddenFromList: false},
+	} satisfies InteractivitySchema;
+	const nodePathInfo = makeNodePathInfo(
+		['body', 0],
+		['effects', '0', 'intensity'],
+	);
+	const nodePath = nodePathInfo.sequenceSubscriptionKey;
+	const propStatuses = {
+		[Internals.makeSequencePropsSubscriptionKey(nodePath)]: {
+			durationDependentKeyframes: null,
+			effectsSource: 'editable',
+			canUpdate: true,
+			props: {},
+			effects: [
+				{
+					canUpdate: true,
+					callee: 'effect',
+					importPath: null,
+					hasUnlistedParams: false,
+					effectIndex: 0,
+					props: {
+						intensity: {
+							status: 'keyframed',
+							keyframeSyntax: 'expression',
+							keyframeDisplayOffsetAdjustment: null,
+							interpolationFunction: 'interpolate',
+							keyframes: [
+								{frame: 0, value: 10},
+								{frame: 20, value: 20},
+							],
+							easing: [{type: 'linear'}],
+							clamping: {left: 'extend', right: 'extend'},
+							posterize: undefined,
+							output: undefined,
+							outputType: null,
+						},
+					},
+				},
+			],
+		},
+	} satisfies PropStatuses;
+
+	const resetTargets = getTimelinePropResetTargets({
+		selections: [
+			{
+				type: 'sequence-effect-prop',
+				nodePathInfo,
+				i: 0,
+				key: 'intensity',
+			},
+		],
+		tracks: calculate({
+			sequences: [
+				makeTimelineSequence({
+					schema,
+					effects: [{schema: effectSchema}],
+				}),
+			],
+			overrideIdsToNodePaths: {override: nodePath},
+		}).tracks,
+		propStatuses,
+	});
+
+	expect(resetTargets).toEqual([]);
+});
+
+test('Backspace reset does not apply the rules of layer props to effect props', () => {
+	const number = {type: 'number', default: 0, hiddenFromList: false} as const;
+	const effectSchema = {
+		premountFor: {...number, default: undefined},
+		'style.borderRadius': number,
+		'style.borderTopLeftRadius': number,
+	} satisfies InteractivitySchema;
+	const nodePathInfo = makeNodePathInfo(['body', 0], ['effects', '0']);
+	const nodePath = nodePathInfo.sequenceSubscriptionKey;
+	const props = Object.fromEntries(
+		Object.keys(effectSchema).map((key) => [
+			key,
+			{
+				status: 'static' as const,
+				keyframeDisplayOffsetAdjustment: null,
+				codeValue: 10,
+			},
+		]),
+	);
+
+	const resetTargets = getResetTargets({
+		selections: ['premountFor', 'style.borderRadius'].map((key) => ({
+			type: 'sequence-effect-prop',
+			nodePathInfo,
+			i: 0,
+			key,
+		})),
+		tracks: EditorInternals.createTimelineCalculator()({
+			sequences: [
+				makeTimelineSequence({schema: {}, effects: [{schema: effectSchema}]}),
+			],
+			overrideIdsToNodePaths: {override: nodePath},
+		}).tracks,
+		propStatuses: {
+			[Internals.makeSequencePropsSubscriptionKey(nodePath)]: {
+				durationDependentKeyframes: null,
+				effectsSource: 'editable',
+				canUpdate: true,
+				props: {},
+				effects: [
+					{
+						canUpdate: true,
+						callee: 'effect',
+						importPath: null,
+						hasUnlistedParams: false,
+						effectIndex: 0,
+						props,
+					},
+				],
+			},
+		},
+	});
+
+	expect(resetTargets?.map(({updates}) => updates.map(({key}) => key))).toEqual(
+		[['style.borderRadius']],
+	);
+});
+
+test('Backspace reset targets mixed selected sequence and effect props', () => {
+	const calculate = EditorInternals.createTimelineCalculator();
+	const schema = {
+		opacity: {type: 'number', default: 1, hiddenFromList: false},
+	} satisfies InteractivitySchema;
+	const effectSchema = {
+		intensity: {type: 'number', default: 0, hiddenFromList: false},
+	} satisfies InteractivitySchema;
+	const opacityNodePathInfo = makeNodePathInfo(
+		['body', 0],
+		['controls', 'opacity'],
+	);
+	const intensityNodePathInfo = makeNodePathInfo(
+		['body', 0],
+		['effects', '0', 'intensity'],
+	);
+	const nodePath = opacityNodePathInfo.sequenceSubscriptionKey;
+	const propStatuses = {
+		[Internals.makeSequencePropsSubscriptionKey(nodePath)]: {
+			durationDependentKeyframes: null,
+			effectsSource: 'editable',
+			canUpdate: true,
+			props: {
+				opacity: {
+					status: 'static',
+					keyframeDisplayOffsetAdjustment: null,
+					codeValue: 0.5,
+				},
+			},
+			effects: [
+				{
+					canUpdate: true,
+					callee: 'effect',
+					importPath: null,
+					hasUnlistedParams: false,
+					effectIndex: 0,
+					props: {
+						intensity: {
+							status: 'static',
+							keyframeDisplayOffsetAdjustment: null,
+							codeValue: 10,
+						},
+					},
+				},
+			],
+		},
+	} satisfies PropStatuses;
+
+	const resetTargets = getTimelinePropResetTargets({
+		selections: [
+			{
+				type: 'sequence-prop',
+				nodePathInfo: opacityNodePathInfo,
+				key: 'opacity',
+			},
+			{
+				type: 'sequence-effect-prop',
+				nodePathInfo: intensityNodePathInfo,
+				i: 0,
+				key: 'intensity',
+			},
+		],
+		tracks: calculate({
+			sequences: [
+				makeTimelineSequence({
+					schema,
+					effects: [{schema: effectSchema}],
+				}),
+			],
+			overrideIdsToNodePaths: {override: nodePath},
+		}).tracks,
+		propStatuses,
+	});
+
+	expect(resetTargets?.map((target) => target.type)).toEqual([
+		'sequence-prop',
+		'effect-prop',
+	]);
+	expect(resetTargets?.map((target) => target.fieldKey)).toEqual([
+		'opacity',
+		'intensity',
+	]);
+	expect(resetTargets?.map((target) => target.value)).toEqual([1, 0]);
+});
+
+test('Backspace reset ignores incompatible mixed prop selections', () => {
+	const calculate = EditorInternals.createTimelineCalculator();
+	const schema = {
+		opacity: {type: 'number', default: 1, hiddenFromList: false},
+	} satisfies InteractivitySchema;
+	const opacityNodePathInfo = makeNodePathInfo(
+		['body', 0],
+		['controls', 'opacity'],
+	);
+
+	expect(
+		getTimelinePropResetTargets({
+			selections: [
+				{
+					type: 'sequence-prop',
+					nodePathInfo: opacityNodePathInfo,
+					key: 'opacity',
+				},
+				{
+					type: 'keyframe',
+					nodePathInfo: opacityNodePathInfo,
+					frame: 12,
+				},
+			],
+			tracks: calculate({
+				sequences: [makeTimelineSequence({schema})],
+				overrideIdsToNodePaths: {
+					override: opacityNodePathInfo.sequenceSubscriptionKey,
+				},
+			}).tracks,
+			propStatuses: makeDurationPropStatuses([
+				opacityNodePathInfo.sequenceSubscriptionKey,
+			]),
+		}),
+	).toBe(null);
+});
+
+test('Deleting unsupported mixed timeline selection types returns null', () => {
+	const sequenceNodePathInfo = makeNodePathInfo(['body', 0], []);
+	const effectNodePathInfo = makeNodePathInfo(['body', 1], ['effects', '0']);
+	const confirm = () => Promise.resolve(true);
+
+	expect(
+		deleteSelectedTimelineItems({
+			currentSelection: null,
+			selections: [
+				{type: 'sequence', nodePathInfo: sequenceNodePathInfo},
+				{
+					type: 'sequence-effect',
+					nodePathInfo: effectNodePathInfo,
+					i: 0,
+				},
+			],
+			tracks: [],
+			deleteKeyframes,
+			clientId: 'client',
+			confirm,
+			propStatuses: {},
+			timelinePosition: 0,
+		}),
+	).toBe(null);
+});
+
+test('Deleting selected keyframes ignores selected easings', async () => {
+	const calculate = EditorInternals.createTimelineCalculator();
+	const schema = {
+		opacity: {type: 'number', default: 1, hiddenFromList: false},
+	} satisfies InteractivitySchema;
+	const opacityNodePathInfo = makeNodePathInfo(
+		['body', 0],
+		['controls', 'opacity'],
+	);
+	const nodePath = opacityNodePathInfo.sequenceSubscriptionKey;
+	const propStatuses = {
+		[Internals.makeSequencePropsSubscriptionKey(nodePath)]: {
+			durationDependentKeyframes: null,
+			effectsSource: 'editable',
+			canUpdate: true,
+			props: {
+				opacity: {
+					status: 'keyframed',
+					keyframeSyntax: 'expression',
+					keyframeDisplayOffsetAdjustment: null,
+					interpolationFunction: 'interpolate',
+					keyframes: [
+						{frame: 12, value: 0},
+						{frame: 24, value: 1},
+					],
+					easing: [{type: 'linear'}],
+					clamping: {left: 'clamp', right: 'clamp'},
+					posterize: undefined,
+					output: undefined,
+					outputType: null,
+				},
+			},
+			effects: [],
+		},
+	} satisfies PropStatuses;
+	const fetchCalls: unknown[] = [];
+	const previousFetch = globalThis.fetch;
+	globalThis.fetch = ((input, init) => {
+		fetchCalls.push({
+			input,
+			body:
+				typeof init?.body === 'string'
+					? JSON.parse(init.body)
+					: (init?.body ?? null),
+		});
+
+		return Promise.resolve({
+			json: () =>
+				Promise.resolve({success: true, data: {success: true, results: []}}),
+		} as Response);
+	}) as typeof fetch;
+
+	try {
+		const result = await deleteSelectedTimelineItems({
+			currentSelection: null,
+			selections: [
+				{
+					type: 'keyframe',
+					nodePathInfo: opacityNodePathInfo,
+					frame: 12,
+				},
+				{
+					type: 'easing',
+					nodePathInfo: opacityNodePathInfo,
+					fromFrame: 12,
+					toFrame: 24,
+					segmentIndex: 0,
+				},
+			],
+			tracks: calculate({
+				sequences: [makeTimelineSequence({schema})],
+				overrideIdsToNodePaths: {override: nodePath},
+			}).tracks,
+			deleteKeyframes,
+			clientId: 'client',
+			confirm: () => Promise.resolve(true),
+			propStatuses,
+			timelinePosition: 0,
+		});
+
+		expect(result).toBe(true);
+		expect(fetchCalls).toEqual([
+			{
+				input: '/api/delete-keyframes',
+				body: {
+					sequenceKeyframes: [
+						{
+							fileName: '/project/src/Comp.tsx',
+							nodePath,
+							key: 'opacity',
+							frame: 12,
+							schema,
+							valueWhenLastKeyframeDeleted: 0,
+						},
+					],
+					effectKeyframes: [],
+					clientId: 'client',
+				},
+			},
+		]);
+	} finally {
+		globalThis.fetch = previousFetch;
+	}
+});
+
+test('Deleting selected effects skips effects that cannot be deleted', async () => {
+	const calculate = EditorInternals.createTimelineCalculator();
+	const effectNodePathInfo = makeNodePathInfo(
+		['body', 0],
+		['effects', '0'],
+		true,
+		[['0'], ['1']],
+	);
+	const nodePath = effectNodePathInfo.sequenceSubscriptionKey;
+	const propStatuses = {
+		[Internals.makeSequencePropsSubscriptionKey(nodePath)]: {
+			durationDependentKeyframes: null,
+			effectsSource: 'editable',
+			canUpdate: true,
+			props: {},
+			effects: [
+				{canUpdate: false, effectIndex: 0, reason: 'not-call-expression'},
+				{
+					canUpdate: true,
+					callee: 'invert',
+					importPath: '@remotion/effects/invert',
+					hasUnlistedParams: false,
+					effectIndex: 1,
+					props: {},
+				},
+			],
+		},
+	} satisfies PropStatuses;
+	const {tracks} = calculate({
+		sequences: [
+			makeTimelineSequence({schema: {}, effects: [{schema: {}}, {schema: {}}]}),
+		],
+		overrideIdsToNodePaths: {override: nodePath},
+	});
+	const fetchCalls: unknown[] = [];
+	const previousFetch = globalThis.fetch;
+	globalThis.fetch = ((input, init) => {
+		fetchCalls.push({
+			input,
+			body:
+				typeof init?.body === 'string'
+					? JSON.parse(init.body)
+					: (init?.body ?? null),
+		});
+
+		return Promise.resolve({
+			json: () => Promise.resolve({success: true, data: {success: true}}),
+		} as Response);
+	}) as typeof fetch;
+
+	const deleteEffectsAt = (indices: number[]) =>
+		deleteSelectedTimelineItems({
+			currentSelection: null,
+			selections: indices.map((i) => ({
+				type: 'sequence-effect' as const,
+				nodePathInfo: effectNodePathInfo,
+				i,
+			})),
+			tracks,
+			deleteKeyframes,
+			clientId: 'client',
+			confirm: () => Promise.resolve(true),
+			propStatuses,
+			timelinePosition: 0,
+		});
+
+	try {
+		expect(await deleteEffectsAt([0, 1])).toBe(true);
+		expect(fetchCalls).toEqual([
+			{
+				input: '/api/delete-effect',
+				body: [
+					{
+						type: 'single-effect',
+						fileName: '/project/src/Comp.tsx',
+						sequenceNodePath: nodePath,
+						effectIndex: 1,
+					},
+				],
+			},
+		]);
+
+		expect(await deleteEffectsAt([0])).toBe(false);
+		expect(fetchCalls).toHaveLength(1);
+	} finally {
+		globalThis.fetch = previousFetch;
+	}
+});
+
+test('Duplicating selected effects skips effects that cannot be duplicated', async () => {
+	const effectNodePathInfo = makeNodePathInfo(
+		['body', 0],
+		['effects', '0'],
+		true,
+		[['0'], ['1']],
+	);
+	const nodePath = effectNodePathInfo.sequenceSubscriptionKey;
+	const propStatuses = {
+		[Internals.makeSequencePropsSubscriptionKey(nodePath)]: {
+			durationDependentKeyframes: null,
+			effectsSource: 'editable',
+			canUpdate: true,
+			props: {},
+			effects: [
+				{canUpdate: false, effectIndex: 0, reason: 'not-call-expression'},
+				{
+					canUpdate: true,
+					callee: 'invert',
+					importPath: '@remotion/effects/invert',
+					effectIndex: 1,
+					props: {},
+					hasUnlistedParams: false,
+				},
+			],
+		},
+	} satisfies PropStatuses;
+	const fetchCalls: unknown[] = [];
+	const previousFetch = globalThis.fetch;
+	globalThis.fetch = ((input, init) => {
+		fetchCalls.push({
+			input,
+			body:
+				typeof init?.body === 'string'
+					? JSON.parse(init.body)
+					: (init?.body ?? null),
+		});
+
+		return Promise.resolve({
+			json: () =>
+				Promise.resolve({
+					success: true,
+					data: {
+						success: true,
+						nodePathMutation: {
+							mutationId: 'duplicate-effect',
+							timelineSelection: null,
+							files: [],
+						},
+						duplicatedEffects: [],
+					},
+				}),
+		} as Response);
+	}) as typeof fetch;
+
+	const duplicateEffectsAt = (indices: number[]) =>
+		duplicateSelectedTimelineItems({
+			selections: indices.map((i) => ({
+				type: 'sequence-effect' as const,
+				nodePathInfo: effectNodePathInfo,
+				i,
+			})),
+			confirm: () => Promise.resolve(true),
+			propStatuses,
+		});
+
+	try {
+		await duplicateEffectsAt([0, 1]);
+		expect(fetchCalls).toEqual([
+			{
+				input: '/api/duplicate-effect',
+				body: [
+					{
+						fileName: '/project/src/Comp.tsx',
+						sequenceNodePath: nodePath,
+						effectIndex: 1,
+					},
+				],
+			},
+		]);
+
+		await duplicateEffectsAt([0]);
+		expect(fetchCalls).toHaveLength(1);
+	} finally {
+		globalThis.fetch = previousFetch;
+	}
+});
+
+test('Deleting all selected keyframes preserves the value at the playhead', async () => {
+	const calculate = EditorInternals.createTimelineCalculator();
+	const schema = {
+		opacity: {type: 'number', default: 1, hiddenFromList: false},
+	} satisfies InteractivitySchema;
+	const opacityNodePathInfo = makeNodePathInfo(
+		['body', 0],
+		['controls', 'opacity'],
+	);
+	const nodePath = opacityNodePathInfo.sequenceSubscriptionKey;
+	const propStatuses = {
+		[Internals.makeSequencePropsSubscriptionKey(nodePath)]: {
+			durationDependentKeyframes: null,
+			effectsSource: 'editable',
+			canUpdate: true,
+			props: {
+				opacity: {
+					status: 'keyframed',
+					keyframeSyntax: 'expression',
+					keyframeDisplayOffsetAdjustment: null,
+					interpolationFunction: 'interpolate',
+					keyframes: [
+						{frame: 0, value: 0},
+						{frame: 10, value: 1},
+					],
+					easing: [{type: 'linear'}],
+					clamping: {left: 'extend', right: 'extend'},
+					posterize: undefined,
+					output: undefined,
+					outputType: null,
+				},
+			},
+			effects: [],
+		},
+	} satisfies PropStatuses;
+	const fetchCalls: unknown[] = [];
+	const previousFetch = globalThis.fetch;
+	globalThis.fetch = ((input, init) => {
+		fetchCalls.push({
+			input,
+			body:
+				typeof init?.body === 'string'
+					? JSON.parse(init.body)
+					: (init?.body ?? null),
+		});
+
+		return Promise.resolve({
+			json: () =>
+				Promise.resolve({success: true, data: {success: true, results: []}}),
+		} as Response);
+	}) as typeof fetch;
+
+	try {
+		const result = await deleteSelectedTimelineItems({
+			currentSelection: null,
+			selections: [
+				{
+					type: 'keyframe',
+					nodePathInfo: opacityNodePathInfo,
+					frame: 0,
+				},
+				{
+					type: 'keyframe',
+					nodePathInfo: opacityNodePathInfo,
+					frame: 10,
+				},
+			],
+			tracks: calculate({
+				sequences: [makeTimelineSequence({schema})],
+				overrideIdsToNodePaths: {override: nodePath},
+			}).tracks,
+			deleteKeyframes,
+			clientId: 'client',
+			confirm: () => Promise.resolve(true),
+			propStatuses,
+			timelinePosition: 5,
+		});
+
+		expect(result).toBe(true);
+		expect(fetchCalls).toEqual([
+			{
+				input: '/api/delete-keyframes',
+				body: {
+					sequenceKeyframes: [
+						{
+							fileName: '/project/src/Comp.tsx',
+							nodePath,
+							key: 'opacity',
+							frame: 0,
+							schema,
+							valueWhenLastKeyframeDeleted: 0.5,
+						},
+						{
+							fileName: '/project/src/Comp.tsx',
+							nodePath,
+							key: 'opacity',
+							frame: 10,
+							schema,
+							valueWhenLastKeyframeDeleted: 0.5,
+						},
+					],
+					effectKeyframes: [],
+					clientId: 'client',
+				},
+			},
+		]);
+	} finally {
+		globalThis.fetch = previousFetch;
+	}
+});
+
+test('Child timeline selections resolve to the parent sequence selection key', () => {
+	const sequenceNodePathInfo = makeNodePathInfo(['body', 0], []);
+	const effectNodePathInfo = makeNodePathInfo(['body', 0], ['effects', '0']);
+	const propNodePathInfo = makeNodePathInfo(
+		['body', 0],
+		['controls', 'opacity'],
+	);
+
+	expect(getTimelineSequenceSelectionKey(effectNodePathInfo)).toBe(
+		getTimelineSequenceSelectionKey(sequenceNodePathInfo),
+	);
+	expect(getTimelineSequenceSelectionKey(propNodePathInfo)).toBe(
+		getTimelineSequenceSelectionKey(sequenceNodePathInfo),
+	);
+});
+
+test('Cmd/Ctrl+click toggles row selections', () => {
+	const rowA = {
+		type: 'sequence' as const,
+		nodePathInfo: makeNodePathInfo(['body', 0], []),
+	};
+	const rowB = {
+		type: 'sequence' as const,
+		nodePathInfo: makeNodePathInfo(['body', 1], []),
+	};
+	const allSelectableItems = [rowA, rowB];
+
+	expect(
+		getTimelineSelectionAfterInteraction({
+			currentState: {
+				selectedItems: [rowA],
+				anchor: rowA,
+			},
+			clickedItem: rowB,
+			interaction: {mode: 'toggle'},
+			allSelectableItems,
+		}),
+	).toEqual({
+		selectedItems: [rowA, rowB],
+		anchor: rowB,
+	});
+
+	expect(
+		getTimelineSelectionAfterInteraction({
+			currentState: {
+				selectedItems: [rowA, rowB],
+				anchor: rowB,
+			},
+			clickedItem: rowA,
+			interaction: {mode: 'toggle'},
+			allSelectableItems,
+		}),
+	).toEqual({
+		selectedItems: [rowB],
+		anchor: rowA,
+	});
+});
+
+test('Cmd/Ctrl+click mixes compatible prop row selections', () => {
+	const sequenceProp = {
+		type: 'sequence-prop' as const,
+		nodePathInfo: makeNodePathInfo(['body', 0], ['controls', 'opacity']),
+		key: 'opacity',
+	};
+	const effectProp = {
+		type: 'sequence-effect-prop' as const,
+		nodePathInfo: makeNodePathInfo(['body', 0], ['effects', '0', 'intensity']),
+		i: 0,
+		key: 'intensity',
+	};
+	const allSelectableItems = [sequenceProp, effectProp];
+
+	expect(
+		getTimelineSelectionAfterInteraction({
+			currentState: {
+				selectedItems: [sequenceProp],
+				anchor: sequenceProp,
+			},
+			clickedItem: effectProp,
+			interaction: {mode: 'toggle'},
+			allSelectableItems,
+		}),
+	).toEqual({
+		selectedItems: [sequenceProp, effectProp],
+		anchor: effectProp,
+	});
+
+	expect(
+		getTimelineSelectionAfterInteraction({
+			currentState: {
+				selectedItems: [sequenceProp, effectProp],
+				anchor: effectProp,
+			},
+			clickedItem: effectProp,
+			interaction: {mode: 'toggle'},
+			allSelectableItems,
+		}),
+	).toEqual({
+		selectedItems: [sequenceProp],
+		anchor: effectProp,
+	});
+});
+
+test('Cmd/Ctrl+click mixes compatible keyframe and easing selections', () => {
+	const keyframe = {
+		type: 'keyframe' as const,
+		nodePathInfo: makeNodePathInfo(['body', 0], ['controls', 'opacity']),
+		frame: 10,
+	};
+	const easing = {
+		type: 'easing' as const,
+		nodePathInfo: makeNodePathInfo(['body', 0], ['controls', 'opacity']),
+		fromFrame: 10,
+		toFrame: 20,
+		segmentIndex: 0,
+	};
+
+	expect(
+		getTimelineSelectionAfterInteraction({
+			currentState: {
+				selectedItems: [keyframe],
+				anchor: keyframe,
+			},
+			clickedItem: easing,
+			interaction: {mode: 'toggle'},
+			allSelectableItems: [keyframe, easing],
+		}),
+	).toEqual({
+		selectedItems: [keyframe, easing],
+		anchor: easing,
+	});
+});
+
+test('Cmd/Ctrl+click replaces incompatible mixed selections', () => {
+	const sequenceProp = {
+		type: 'sequence-prop' as const,
+		nodePathInfo: makeNodePathInfo(['body', 0], ['controls', 'opacity']),
+		key: 'opacity',
+	};
+	const keyframe = {
+		type: 'keyframe' as const,
+		nodePathInfo: makeNodePathInfo(['body', 0], ['controls', 'opacity']),
+		frame: 10,
+	};
+
+	expect(
+		getTimelineSelectionAfterInteraction({
+			currentState: {
+				selectedItems: [sequenceProp],
+				anchor: sequenceProp,
+			},
+			clickedItem: keyframe,
+			interaction: {mode: 'toggle'},
+			allSelectableItems: [sequenceProp, keyframe],
+		}),
+	).toEqual({
+		selectedItems: [keyframe],
+		anchor: keyframe,
+	});
+});
+
+test('Guide selections are single selections and incompatible with timeline items', () => {
+	const guideA = {type: 'guide' as const, guideId: 'guide-a'};
+	const guideB = {type: 'guide' as const, guideId: 'guide-b'};
+	const rowA = {
+		type: 'sequence' as const,
+		nodePathInfo: makeNodePathInfo(['body', 0], []),
+	};
+
+	expect(getTimelineSelectionKey(guideA)).toBe('guide.guide-a');
+	expect(
+		getTimelineSelectionAfterInteraction({
+			currentState: {
+				selectedItems: [rowA],
+				anchor: rowA,
+			},
+			clickedItem: guideA,
+			interaction: {mode: 'toggle'},
+			allSelectableItems: [rowA, guideA, guideB],
+		}),
+	).toEqual({
+		selectedItems: [guideA],
+		anchor: guideA,
+	});
+	expect(
+		getTimelineSelectionAfterInteraction({
+			currentState: {
+				selectedItems: [guideA],
+				anchor: guideA,
+			},
+			clickedItem: guideB,
+			interaction: {mode: 'range'},
+			allSelectableItems: [rowA, guideA, guideB],
+		}),
+	).toEqual({
+		selectedItems: [guideB],
+		anchor: guideB,
+	});
+});
+
+test('Shift+click selects a contiguous row range from the anchor', () => {
+	const rowA = {
+		type: 'sequence' as const,
+		nodePathInfo: makeNodePathInfo(['body', 0], []),
+	};
+	const rowB = {
+		type: 'sequence' as const,
+		nodePathInfo: makeNodePathInfo(['body', 1], []),
+	};
+	const rowC = {
+		type: 'sequence' as const,
+		nodePathInfo: makeNodePathInfo(['body', 2], []),
+	};
+	const allSelectableItems = [rowA, rowB, rowC];
+
+	expect(
+		getTimelineSelectionAfterInteraction({
+			currentState: {
+				selectedItems: [rowA],
+				anchor: rowA,
+			},
+			clickedItem: rowC,
+			interaction: {mode: 'range'},
+			allSelectableItems,
+		}),
+	).toEqual({
+		selectedItems: [rowA, rowB, rowC],
+		anchor: rowA,
+	});
+});
+
+test('Shift+click can select an inspector effect range', () => {
+	const effectA = makeNodePathInfo(['body', 0], ['effects', '0']);
+	const effectB = makeNodePathInfo(['body', 0], ['effects', '1']);
+	const effectC = makeNodePathInfo(['body', 0], ['effects', '2']);
+	const allSelectableItems = getInspectorSelectableItems(
+		[effectA, effectB, effectC].map((nodePathInfo) => ({
+			depth: 0,
+			node: {
+				kind: 'group' as const,
+				nodePathInfo,
+				label: 'Effect',
+				effectInfo: {
+					documentationLink: null,
+					effectIndex: Number(nodePathInfo.auxiliaryKeys[1]),
+					effectSchema: {},
+					effects: [],
+				},
+				children: [],
+			},
+		})),
+	);
+
+	expect(
+		getTimelineSelectionAfterInteraction({
+			currentState: {
+				selectedItems: [{type: 'sequence-effect', nodePathInfo: effectA, i: 0}],
+				anchor: {type: 'sequence-effect', nodePathInfo: effectA, i: 0},
+			},
+			clickedItem: {type: 'sequence-effect', nodePathInfo: effectC, i: 2},
+			interaction: {mode: 'range'},
+			allSelectableItems,
+		}),
+	).toEqual({
+		selectedItems: [
+			{type: 'sequence-effect', nodePathInfo: effectA, i: 0},
+			{type: 'sequence-effect', nodePathInfo: effectB, i: 1},
+			{type: 'sequence-effect', nodePathInfo: effectC, i: 2},
+		],
+		anchor: {type: 'sequence-effect', nodePathInfo: effectA, i: 0},
+	});
+});
+
+test('Shift+click with no matching anchor falls back to single selection', () => {
+	const rowA = {
+		type: 'sequence' as const,
+		nodePathInfo: makeNodePathInfo(['body', 0], []),
+	};
+	const keyframe = {
+		type: 'keyframe' as const,
+		nodePathInfo: makeNodePathInfo(['body', 0], []),
+		frame: 10,
+	};
+
+	expect(
+		getTimelineSelectionAfterInteraction({
+			currentState: {
+				selectedItems: [keyframe],
+				anchor: keyframe,
+			},
+			clickedItem: rowA,
+			interaction: {mode: 'range'},
+			allSelectableItems: [rowA],
+		}),
+	).toEqual({
+		selectedItems: [rowA],
+		anchor: rowA,
+	});
+});
+
+test('Selecting an easing segment replaces keyframe selection with the new type', () => {
+	const keyframe = {
+		type: 'keyframe' as const,
+		nodePathInfo: makeNodePathInfo(['body', 0], []),
+		frame: 10,
+	};
+	const easing = {
+		type: 'easing' as const,
+		nodePathInfo: makeNodePathInfo(['body', 0], []),
+		fromFrame: 10,
+		toFrame: 20,
+		segmentIndex: 0,
+	};
+
+	expect(
+		getTimelineSelectionAfterInteraction({
+			currentState: {
+				selectedItems: [keyframe],
+				anchor: keyframe,
+			},
+			clickedItem: easing,
+			interaction: {mode: 'replace'},
+			allSelectableItems: [keyframe, easing],
+		}),
+	).toEqual({
+		selectedItems: [easing],
+		anchor: easing,
+	});
+});
+
+test('Easing selection keys follow segment identity while frames move', () => {
+	const nodePathInfo = makeNodePathInfo(['body', 0], ['controls', 'opacity']);
+
+	expect(
+		getTimelineSelectionKey({
+			type: 'easing',
+			nodePathInfo,
+			fromFrame: 10,
+			toFrame: 20,
+			segmentIndex: 0,
+		}),
+	).toBe(
+		getTimelineSelectionKey({
+			type: 'easing',
+			nodePathInfo,
+			fromFrame: 15,
+			toFrame: 25,
+			segmentIndex: 0,
+		}),
+	);
+});
+
+test('Unavailable timeline selections are removed from the active selection state', () => {
+	const availableRow = {
+		type: 'sequence' as const,
+		nodePathInfo: makeNodePathInfo(['body', 0], []),
+	};
+	const unavailableRow = {
+		type: 'sequence' as const,
+		nodePathInfo: makeNodePathInfo(['body', 1], []),
+	};
+
+	expect(
+		getAvailableTimelineSelectionState({
+			availableKeys: new Set([getTimelineSelectionKey(availableRow)]),
+			state: {
+				selectedItems: [availableRow, unavailableRow],
+				anchor: unavailableRow,
+			},
+		}),
+	).toEqual({
+		selectedItems: [availableRow],
+		anchor: null,
+	});
+});
+
+test('Available timeline selections are refreshed with the latest selectable item', () => {
+	const staleRow = {
+		type: 'sequence' as const,
+		nodePathInfo: makeNodePathInfo(['body', 0], [], true, [['oldEffect']]),
+	};
+	const currentRow = {
+		type: 'sequence' as const,
+		nodePathInfo: makeNodePathInfo(['body', 0], [], true, [
+			['oldEffect'],
+			['newEffect'],
+		]),
+	};
+	const currentRowKey = getTimelineSelectionKey(currentRow);
+
+	const result = getAvailableTimelineSelectionState({
+		availableKeys: new Set([currentRowKey]),
+		availableItemsByKey: new Map([[currentRowKey, currentRow]]),
+		state: {
+			selectedItems: [staleRow],
+			anchor: staleRow,
+		},
+	});
+
+	expect(result.selectedItems[0]).toBe(currentRow);
+	expect(result.anchor).toBe(currentRow);
+});
+
+test('Unavailable timeline selections become no active selection', () => {
+	const unavailableRow = {
+		type: 'sequence' as const,
+		nodePathInfo: makeNodePathInfo(['body', 1], []),
+	};
+
+	expect(
+		getAvailableTimelineSelectionState({
+			availableKeys: new Set(),
+			state: {
+				selectedItems: [unavailableRow],
+				anchor: unavailableRow,
+			},
+		}),
+	).toEqual({
+		selectedItems: [],
+		anchor: null,
+	});
+});
+
+test('Timeline double-click actions ignore selection modifier clicks', () => {
+	expect(
+		isTimelineSelectionModifierEvent({
+			shiftKey: true,
+			metaKey: false,
+			ctrlKey: false,
+		}),
+	).toBe(true);
+	expect(
+		isTimelineSelectionModifierEvent({
+			shiftKey: false,
+			metaKey: true,
+			ctrlKey: false,
+		}),
+	).toBe(true);
+	expect(
+		isTimelineSelectionModifierEvent({
+			shiftKey: false,
+			metaKey: false,
+			ctrlKey: true,
+		}),
+	).toBe(true);
+	expect(
+		isTimelineSelectionModifierEvent({
+			shiftKey: false,
+			metaKey: false,
+			ctrlKey: false,
+		}),
+	).toBe(false);
+});
+
+test('Selected timeline rows do not reselect on pointer down without modifiers', () => {
+	expect(
+		shouldSelectTimelineRowOnPointerDown({
+			selected: true,
+			shiftKey: false,
+			metaKey: false,
+			ctrlKey: false,
+		}),
+	).toBe(false);
+	expect(
+		shouldSelectTimelineRowOnPointerDown({
+			selected: false,
+			shiftKey: false,
+			metaKey: false,
+			ctrlKey: false,
+		}),
+	).toBe(true);
+	expect(
+		shouldSelectTimelineRowOnPointerDown({
+			selected: true,
+			shiftKey: false,
+			metaKey: true,
+			ctrlKey: false,
+		}),
+	).toBe(true);
+});
+
+test('pending effect copies expose their schema and keyframes before source refresh', async () => {
+	const calculate = EditorInternals.createTimelineCalculator();
+	const schema = {
+		amount: {type: 'number', default: 1, hiddenFromList: false},
+	} satisfies InteractivitySchema;
+	const nodePathInfo = makeNodePathInfo(
+		['body', 0],
+		['effects', '1', 'amount'],
+		true,
+		[['amount'], ['other']],
+	);
+	const nodePath = nodePathInfo.sequenceSubscriptionKey;
+	const sequence = makeTimelineSequence({
+		schema: {},
+		effects: [
+			{schema},
+			{schema: {other: {type: 'number', default: 0, hiddenFromList: false}}},
+		],
+	});
+	const [original] = Internals.OptimisticEffects.getItems(
+		nodePath,
+		sequence.effects,
+	);
+	Internals.OptimisticEffects.begin({
+		nodePath,
+		definitions: sequence.effects,
+		action: {type: 'duplicate', ids: [original.id]},
+	});
+	const propStatuses: PropStatuses = {
+		[Internals.makeSequencePropsSubscriptionKey(nodePath)]: {
+			canUpdate: true,
+			props: {},
+			durationDependentKeyframes: null,
+			effectsSource: 'editable',
+			effects: [
+				{
+					canUpdate: true,
+					effectIndex: 0,
+					callee: 'test',
+					importPath: '@remotion/effects/test',
+					hasUnlistedParams: false,
+					props: {
+						amount: {
+							status: 'keyframed',
+							keyframeSyntax: 'expression',
+							keyframeDisplayOffsetAdjustment: null,
+							interpolationFunction: 'interpolate',
+							keyframes: [
+								{frame: 0, value: 0},
+								{frame: 10, value: 1},
+							],
+							easing: [{type: 'linear'}],
+							clamping: {left: 'extend', right: 'extend'},
+							posterize: undefined,
+							output: undefined,
+							outputType: null,
+						},
+					},
+				},
+				{
+					canUpdate: true,
+					effectIndex: 1,
+					callee: 'other',
+					importPath: '@remotion/effects/other',
+					hasUnlistedParams: false,
+					props: {},
+				},
+			],
+		},
+	} satisfies PropStatuses;
+	const {tracks} = calculate({
+		sequences: [sequence],
+		overrideIdsToNodePaths: {override: nodePath},
+	});
+	const selection = {
+		type: 'sequence-effect-prop' as const,
+		nodePathInfo,
+		i: 1,
+		key: 'amount',
+	};
+	const source = {
+		selectedItems: [selection],
+		layers: tracks,
+		getSourceStatus: (
+			options: Omit<
+				Parameters<typeof getClipboardSourceStatus>[0],
+				'propStatuses'
+			>,
+		) => getClipboardSourceStatus({...options, propStatuses}),
+	};
+	const copied = getTimelineCopy(source);
+	if (!copied.canCopy)
+		throw new Error('Pending effect property was not copyable');
+	expect(JSON.parse(copied.text).effect.importPath).toBe(
+		'@remotion/effects/test',
+	);
+	expect(
+		getTimelinePaste({
+			...source,
+			text: copied.text,
+			html: '',
+			playheadFrame: 0,
+		}),
+	).toMatchObject({canPaste: true, changes: [{effectIndex: 1, schema}]});
+	expect(
+		getTimelinePropResetTargets({
+			selections: [selection],
+			propStatuses,
+			tracks,
+		}),
+	).toMatchObject([{type: 'effect-prop', effectIndex: 1, schema}]);
+	expect(
+		getSelectedEasingUpdate({
+			selection: {
+				type: 'easing',
+				nodePathInfo,
+				fromFrame: 0,
+				toFrame: 10,
+				segmentIndex: 0,
+			},
+			tracks,
+			propStatuses,
+		}),
+	).toMatchObject({type: 'effect', effectIndex: 1, schema});
+	expect(
+		EditorInternals.getKeyframedSequenceDragTargets({
+			nodePath,
+			sequence,
+			sequences: [sequence],
+			...getProjectedEffects({nodePath, sequence, propStatuses}),
+			isDescendant: false,
+		}).effectKeyframes.map((target) => target.effectIndex),
+	).toEqual([0, 1]);
+	const deletions: unknown[] = [];
+	const deletion = deleteSelectedKeyframes({
+		keyframes: [{nodePathInfo, frame: 10}],
+		tracks,
+		propStatuses,
+		timelinePosition: 5,
+		clientId: 'test',
+		deleteKeyframes: (action) => {
+			deletions.push(action);
+			return Promise.resolve();
+		},
+	});
+	expect(deletion).not.toBe(null);
+	await deletion;
+	expect(deletions).toMatchObject([
+		{effectKeyframes: [{effectIndex: 1, schema}]},
+	]);
+});
+
+test('selected keyframes are deleted with the video config they were selected with', async () => {
+	const schema = {
+		size: {type: 'number', default: 0, hiddenFromList: false},
+	} satisfies InteractivitySchema;
+	const videoConfig = {durationInFrames: 100, fps: 30, width: 100, height: 100};
+	const getNodePathInfo = (auxiliaryKeys: string[]) => {
+		const nodePathInfo = makeNodePathInfo(['body', 0], auxiliaryKeys);
+		return {
+			...nodePathInfo,
+			sequenceSubscriptionKey: {
+				...nodePathInfo.sequenceSubscriptionKey,
+				videoConfigValues: videoConfig,
+			},
+		};
+	};
+
+	const nodePath = getNodePathInfo([]).sequenceSubscriptionKey;
+	const sequence = makeTimelineSequence({schema, effects: [{schema}]});
+	if (!sequence.controls) throw new Error('Expected controls');
+	// The duration was changed while the keyframes stayed selected.
+	sequence.controls.videoConfigValues = {...videoConfig, durationInFrames: 200};
+	const {tracks} = EditorInternals.createTimelineCalculator()({
+		sequences: [sequence],
+		overrideIdsToNodePaths: {override: nodePath},
+	});
+	const size = {
+		status: 'keyframed' as const,
+		keyframeSyntax: 'expression' as const,
+		keyframeDisplayOffsetAdjustment: null,
+		interpolationFunction: 'interpolate' as const,
+		keyframes: [
+			{frame: 19, value: 0},
+			{
+				frame: {
+					type: 'video-config-subtraction' as const,
+					identifier: 'durationInFrames',
+					binding: {
+						type: 'video-config' as const,
+						field: 'durationInFrames' as const,
+					},
+					subtrahend: 1,
+				},
+				value: 80,
+			},
+		],
+		easing: [{type: 'linear' as const}],
+		clamping: {left: 'extend' as const, right: 'extend' as const},
+		posterize: undefined,
+		output: undefined,
+		outputType: null,
+	};
+	const requests: unknown[] = [];
+	await deleteSelectedKeyframes({
+		keyframes: [
+			['controls', 'size'],
+			['effects', '0', 'size'],
+		].flatMap((auxiliaryKeys) =>
+			[19, 99].map((frame) => ({
+				nodePathInfo: getNodePathInfo(auxiliaryKeys),
+				frame,
+			})),
+		),
+		tracks,
+		propStatuses: {
+			[Internals.makeSequencePropsSubscriptionKey(nodePath)]: {
+				canUpdate: true,
+				durationDependentKeyframes: null,
+				effectsSource: 'editable',
+				props: {size},
+				effects: [
+					{
+						canUpdate: true,
+						effectIndex: 0,
+						callee: 'test',
+						importPath: null,
+						hasUnlistedParams: false,
+						props: {size},
+					},
+				],
+			},
+		},
+		timelinePosition: 59,
+		clientId: 'test',
+		deleteKeyframes: (request) => {
+			requests.push(request);
+			return Promise.resolve();
+		},
+	});
+	const deletions = [19, 99].map((sourceFrame) => ({
+		sourceFrame,
+		valueWhenLastKeyframeDeleted: 40,
+		nodePath: {videoConfigValues: videoConfig},
+	}));
+	expect(requests).toMatchObject([
+		{sequenceKeyframes: deletions, effectKeyframes: deletions},
+	]);
+});

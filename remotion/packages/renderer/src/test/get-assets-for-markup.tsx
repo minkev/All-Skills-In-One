@@ -1,0 +1,106 @@
+import {render} from '@testing-library/react';
+import type {ComponentType} from 'react';
+import React, {useContext, useMemo} from 'react';
+import type {CompositionManagerContext, TRenderAsset} from 'remotion';
+import {Internals} from 'remotion';
+
+const ID = 'markup';
+
+export const getAssetsForMarkup = async (
+	Markup: React.FC,
+	config: {
+		durationInFrames: number;
+		width: number;
+		height: number;
+		fps: number;
+	},
+) => {
+	const collectedAssets: TRenderAsset[][] = [];
+	const Wrapped: React.FC<{
+		readonly frameState: Record<string, number>;
+	}> = ({frameState}) => {
+		window.remotion_audioEnabled = true;
+		window.remotion_videoEnabled = true;
+		window.remotion_logLevel = 'info';
+		const compositions = useContext(Internals.CompositionManager);
+
+		const value: CompositionManagerContext = useMemo(() => {
+			return {
+				...compositions,
+				compositions: [
+					{
+						...config,
+						id: ID,
+						component: React.lazy(() =>
+							Promise.resolve({
+								default: Markup as ComponentType<unknown>,
+							}),
+						),
+						order: null,
+						defaultProps: undefined,
+						folderName: null,
+						parentFolderName: null,
+						schema: null,
+						calculateMetadata: null,
+						durationInFrames: config.durationInFrames,
+						fps: config.fps,
+						height: config.height,
+						width: config.width,
+						stack: null,
+					},
+				],
+				canvasContent: {
+					type: 'composition',
+					compositionId: 'markup',
+				},
+			};
+		}, [compositions]);
+
+		return (
+			<Internals.CanUseRemotionHooksProvider>
+				<Internals.CompositionManagerProvider
+					onlyRenderComposition={null}
+					currentCompositionMetadata={null}
+					initialCompositions={[]}
+					initialCanvasContent={null}
+				>
+					<Internals.RemotionRootContexts
+						audioContextMode="suspend-when-idle"
+						frameState={frameState}
+						audioEnabled
+						videoEnabled
+						numberOfAudioTags={0}
+						logLevel="info"
+						audioLatencyHint="interactive"
+						previewSampleRate={null}
+					>
+						<Internals.RenderAssetManagerProvider collectAssets={null}>
+							<Internals.CompositionManager.Provider value={value}>
+								<Internals.VideoProvider>
+									<Markup />
+								</Internals.VideoProvider>
+							</Internals.CompositionManager.Provider>
+						</Internals.RenderAssetManagerProvider>
+					</Internals.RemotionRootContexts>
+				</Internals.CompositionManagerProvider>
+			</Internals.CanUseRemotionHooksProvider>
+		);
+	};
+
+	window.remotion_attempt = 1;
+	const {rerender} = render(null);
+	for (
+		let currentFrame = 0;
+		currentFrame < config.durationInFrames;
+		currentFrame++
+	) {
+		rerender(<Wrapped frameState={{[ID]: currentFrame}} />);
+		while (window.remotion_delayRenderHandles.length > 0) {
+			await new Promise((resolve) => setTimeout(resolve, 5));
+		}
+
+		collectedAssets.push(window.remotion_collectAssets());
+	}
+
+	return collectedAssets;
+};

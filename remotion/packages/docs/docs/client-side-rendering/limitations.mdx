@@ -1,0 +1,229 @@
+---
+image: https://remotion.media/docs/generated/articles-docs-client-side-rendering-limitations.png
+crumb: 'Client-side rendering'
+sidebar_label: Limitations
+title: Limitations of client-side rendering
+---
+
+The browser must support the [WebCodecs API](https://developer.mozilla.org/en-US/docs/Web/API/WebCodecs_API). See [Browser support](/docs/client-side-rendering#browser-support) for minimum browser versions.
+
+Server-side rendering takes a screenshot of each frame. By default, client-side rendering recreates the layout and styles of your video on a canvas.
+
+It is not feasible to support all CSS properties and factors affecting the visual style of a page, so only the most important styling primitives are supported.
+
+:::info
+These CSS limitations apply to the built-in DOM renderer. With [HTML-in-canvas capture](/docs/client-side-rendering/html-in-canvas) enabled, Remotion can still fall back to the DOM renderer for individual frames.
+:::
+
+## Supported CSS styles
+
+### Positioning and layouting properties
+
+Properties such as `margin`, `left`, `display`, `width`, `height`, `flex`, `flex-direction` affect the position and size of the element. Those are all <a style={{color: 'green'}}>supported</a> because Remotion uses [`.getBoundingClientRect()`](https://developer.mozilla.org/en-US/docs/Web/API/Element/getBoundingClientRect) to obtain the position and size of the element.
+
+`overflow`, `object-fit` and `object-position` are <a style={{color: 'green'}}>supported</a>.
+
+`image-rendering: pixelated` is <a style={{color: 'green'}}>supported</a> for images, canvases and raster backgrounds.
+
+See [Z-indexing](#z-indexing) for stacking order.
+
+### Transformations
+
+- `transform`, `transform-origin`, `scale`, `rotate` and `translate` are <a style={{color: 'green'}}>supported</a>.
+- `perspective`, `perspective-origin`, `transform-style` and `backface-visibility` are <a style={{color: 'green'}}>supported</a>.
+- `opacity` is <a style={{color: 'green'}}>supported</a>, including on root SVG elements.
+- Inline transforms and transitions respect `!important`. A `transition` shorthand that uses CSS variables may lose values when combined with individual overrides.
+
+### Backgrounds
+
+`background-color`, `background-size`, `background-position` and `background-clip` are <a style={{color: 'green'}}>supported</a>.
+
+`background-image` supports linear and radial gradients and raster images (same-origin, `data:` or `blob:`), with limited support for repeating gradients.
+With normal blending, you can stack linear gradients, raster images and `none`.
+
+`background-repeat` and `background-origin` are <a style={{color: 'green'}}>supported</a> for raster images and linear gradients.
+
+### Borders and border radius
+
+`border`, `border-style`, `border-color`, `border-width` and `outline` are <a style={{color: 'green'}}>supported</a>.
+`border-radius` supports different horizontal and vertical radii.
+
+In Chromium, `corner-shape` is <a style={{color: 'orange'}}>partially supported</a> on solid-color `<div>` and `<span>` elements with whole-pixel bounds at scale 1.
+Borders, shadows and clipped content can affect the edges.
+
+### Text properties
+
+The following properties are <a style={{color: 'green'}}>supported</a>.
+
+- `color`, `-webkit-text-fill-color` and `text-shadow`
+- `font-family`, `font-size`, `font-style`, `font-weight`, `font-variant-caps` and `font-kerning`
+- `line-height`, `letter-spacing`, `word-spacing`, `direction`, `text-transform` and `text-rendering`
+- `-webkit-text-stroke`, `-webkit-text-stroke-color`, `-webkit-text-stroke-width` and `paint-order`
+
+`font-stretch` is <a style={{color: 'green'}}>supported</a>. Percentages map to the nearest named stretch.
+
+`writing-mode` is <a style={{color: 'orange'}}>partially supported</a> for vertical and sideways text with inline styles.
+Positioned text, embedded media and `background-clip: text` are unsupported in vertical captions.
+
+`text-decoration` supports underlines, overlines and strikethroughs with custom `text-decoration-style`, `text-decoration-color` and `text-decoration-thickness`.
+Line placement, thickness and wavy patterns may differ from the browser.
+
+Spacing may differ in justified Chinese and Japanese text and wrapped Korean captions.
+
+Transparent output can change how text looks, especially in Chromium on Linux.
+For an opaque black background, set `transparent: false` in [`renderStillOnWeb()`](/docs/web-renderer/render-still-on-web#transparent), [`renderFramesOnWeb()`](/docs/web-renderer/render-frames-on-web) or [`renderMediaOnWeb()`](/docs/web-renderer/render-media-on-web#transparent).
+
+### Inline SVG viewport sizing
+
+In Chromium at normal CSS zoom, inline SVGs with whole-pixel dimensions support fractional positions and 2D transforms.
+Fractional dimensions and filters may cause visual differences.
+
+For flex resizing without a `viewBox`, set both `width` and `height` to fixed numbers or lengths in absolute units.
+
+### Inline SVG stylesheet state
+
+`CSSStyleSheet.disabled` is <a style={{color: 'green'}}>supported</a> for inline SVG stylesheets.
+
+`style:empty` and `style[media]` selectors are <a style={{color: 'orange'}}>partially supported</a>.
+Selectors may match differently in stylesheets that use `@import` or `@scope`.
+
+### Web fonts inside SVG
+
+Remotion automatically embeds fonts loaded through [`@remotion/fonts`](/docs/fonts-api) or [`@remotion/google-fonts`](/docs/google-fonts) for SVG `<text>`, `<tspan>` and `<textPath>` elements.
+
+- CSS `@font-face` works when both the stylesheet and font file are same-origin or accessible through CORS. Fonts loaded only through the browser's `FontFace` API are <a style={{color: 'red'}}>not supported</a>.
+- External CSS can set `font-family`, `font-size`, `font-style`, `font-weight` and `font-stretch` on SVG text, except in `<use>` templates.
+- HTML text inside `<foreignObject>` requires inline or inherited font styles.
+- Removing and re-adding a whole font family is supported. Replacing individual faces in a loaded family may give unexpected results.
+
+In WebKit, masks, filters and blending can affect the colors of SVG text and `<foreignObject>` content.
+
+## Shadows
+
+`box-shadow` is <a style={{color: 'green'}}>supported</a>, including `inset` and positive or negative spread.
+Rounded corners can show a one-pixel seam, and blurred edges may differ from the preview.
+
+## Masks
+
+`mask-image` supports gradients, SVG masks in the same document and raster images from same-origin, `data:` or `blob:` URLs.
+Unsupported functions such as `image-set()` cause an export error.
+
+With [HTML-in-canvas capture](/docs/client-side-rendering/html-in-canvas), a frame may render before an image referenced by `mask-image` or `background-image` has loaded.
+To prevent flickering, [render an offscreen `<Img>` with the same URL](/docs/troubleshooting/background-image#workaround).
+
+Raster masks support both `alpha` and `luminance` for `mask-mode`.
+
+`mask-size`, `mask-position` and `mask-repeat` are <a style={{color: 'orange'}}>partially supported</a>.
+Raster mask positions must resolve to two values, and repeats can use `round` or `space`.
+
+Raster masks support `border-box`, `padding-box` and `content-box` for `mask-origin` and `mask-clip`.
+`mask-clip` also supports `no-clip`.
+
+`mask-composite` supports `add`, `subtract`, `intersect` and `exclude` across raster and gradient layers.
+Browsers that accept `-webkit-mask-composite` can also use its legacy operators.
+
+## Filters
+
+`filter` supports standard CSS filter functions and their combinations, with <a style={{color: 'orange'}}>partial support</a> in Safari and other WebKit browsers.
+`url()` supports a subset of same-document SVG filters with `primitiveUnits="userSpaceOnUse"` and can only be combined with color adjustments.
+
+## Blending
+
+All values of `mix-blend-mode` are <a style={{color: 'green'}}>supported</a>.
+Stacking contexts created by properties such as `opacity`, `transform` or `isolation: isolate` limit what an element blends with, as in the browser.
+
+The `background-blend-mode` property is <a style={{color: 'green'}}>supported</a> for a single linear gradient blended with the element's background color.
+
+## Supported elements
+
+The [`<Video>`](/docs/media/video) from `@remotion/media` is <a style={{color: 'green'}}>supported</a>.  
+The [`<Audio>`](/docs/media/audio) from `@remotion/media` is <a style={{color: 'green'}}>supported</a>.  
+[`<Img>`](/docs/img) is <a style={{color: 'green'}}>supported</a>, including SVG data URIs and SVG files.
+SVG blob URLs work best with uncropped images using `object-fit: fill` or `contain`.<br />
+[`<Gif>`](/docs/gif) from [`@remotion/gif`](/docs/gif) is <a style={{color: 'green'}}>supported</a>.  
+[`<Rive>`](/docs/rive) from [`@remotion/rive`](/docs/rive) is <a style={{color: 'green'}}>supported</a>.  
+[`<Lottie>`](/docs/lottie) from [`@remotion/lottie`](/docs/lottie) is <a style={{color: 'green'}}>supported</a>.  
+[`<ThreeCanvas>`](/docs/three-canvas) from [`@remotion/three`](/docs/three) is <a style={{color: 'green'}}>supported</a>.  
+[`<SkiaCanvas>`](/docs/skia/skia-canvas) from [`@remotion/skia`](/docs/skia) is <a style={{color: 'green'}}>supported</a>.  
+[`<AnimatedImage>`](/docs/animatedimage) is <a style={{color: 'green'}}>supported</a> when rendering in Chrome.  
+[`<HtmlInCanvas>`](/docs/remotion/html-in-canvas) supports [`onPaint`](/docs/remotion/html-in-canvas#onpaint) and [`onInit`](/docs/remotion/html-in-canvas#oninit) in compatible browsers.
+Nested [HTML-in-canvas capture](/docs/client-side-rendering/html-in-canvas) requires [`HtmlInCanvas.isNestingSupported()`](/docs/remotion/html-in-canvas#htmlincanvasisnestingsupported) to return `true`.<br />
+[`<OffthreadVideo>`](/docs/offthreadvideo) is <a style={{color: 'red'}}>not supported</a>.  
+ → Use [`<Video>`](/docs/media/video) instead.  
+[`<Html5Video>`](/docs/html5-video) is <a style={{color: 'red'}}>not supported</a>.  
+ → Use [`<Video>`](/docs/media/video) instead.  
+[`<Html5Audio>`](/docs/html5-audio) is <a style={{color: 'red'}}>not supported</a>.  
+ → Use [`<Audio>`](/docs/media/audio) instead.  
+[`<AnimatedEmoji>`](/docs/animated-emoji) from [`@remotion/animated-emoji`](/docs/animated-emoji) is <a style={{color: 'red'}}>not supported</a>.  
+→ Use [`<Lottie>`](/docs/lottie) instead.
+
+## Clip path
+
+`clip-path` supports `polygon()`, `path()`, `circle()`, `ellipse()` and `inset()`.
+`url()` is <a style={{color: 'orange'}}>partially supported</a> for SVG `<clipPath>` elements with basic shapes and paths in the same document.
+
+## Backdrop filters
+
+In Chromium, `backdrop-filter` is <a style={{color: 'orange'}}>partially supported</a> for color adjustments and a single `blur()` of up to 64 output pixels.
+Blurred edges may look different with transforms, masks, rounded corners or [HTML-in-canvas capture](/docs/client-side-rendering/html-in-canvas).
+
+## Unsupported styles
+
+CSS pseudo-elements such as `::before` and `::after` are <a style={{color: 'red'}}>out of scope</a> for the built-in DOM renderer.
+Use regular JSX elements such as `<div>` or `<span>` for decorations and labels.
+
+All styles not explicitly mentioned are <a style={{color: 'red'}}>not supported</a>.
+
+Over time, we will support more elements and styles. We'll prioritize the most demanded ones.  
+See how you can [contribute](/docs/contributing/web-renderer) to add more supported styles.
+
+## Z-indexing
+
+`z-index` and flex/grid `order` are <a style={{color: 'orange'}}>partially supported</a> for siblings in a 2D stacking context.
+If nested elements overlap incorrectly, [order your elements from back to front](/docs/layers).
+
+```tsx twoslash title="The label is drawn on top of the image"
+import {Img, staticFile} from 'remotion';
+
+// ---cut---
+const MyComp = () => (
+  <div style={{position: 'relative'}}>
+    <div style={{position: 'absolute', top: 0, left: 0}}>Label</div>
+    <Img src={staticFile('image.png')} />
+  </div>
+);
+```
+
+## Video and media constraints
+
+The limitations from [`@remotion/media`](/docs/media/support) apply.
+
+Remotion can retry media requests after the browser comes back online, but cannot resume a failed read of an existing response.
+You can cancel a render while offline.
+
+## Single concurrency
+
+[`renderStillOnWeb()`](/docs/web-renderer/render-still-on-web) and [`renderFramesOnWeb()`](/docs/web-renderer/render-frames-on-web) run one at a time and can overlap with one [`renderMediaOnWeb()`](/docs/web-renderer/render-media-on-web) call.
+Canceling a queued render rejects its promise immediately without interrupting the active render.
+
+There is no multithreading for client-side rendering.  
+However, it is fundamentally more efficient because there is less interprocess communication.  
+In addition, in the headful browser, GPU is usually available, which brings performance benefits.
+
+## Page responsiveness
+
+By default, [`renderMediaOnWeb()`](/docs/web-renderer/render-media-on-web) periodically pauses to keep the page responsive.
+Set [`pageResponsiveness`](/docs/client-side-rendering/page-responsiveness) to `"disabled"` to prioritize render speed.
+
+## Background tabs
+
+Browsers throttle background tabs, so rendering can slow down even when Remotion uses a fallback timer.
+For best performance, keep the tab visible during rendering.
+
+## See also
+
+- [Overview](/docs/client-side-rendering)
+- [How it works](/docs/client-side-rendering/how-it-works)
+- [Server-side rendering](/docs/ssr)
+- [`@remotion/renderer`](/docs/renderer)
+- [`Comparing SSR solutions`](/docs/compare-ssr)

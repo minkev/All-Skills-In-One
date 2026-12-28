@@ -1,0 +1,122 @@
+---
+image: https://remotion.media/docs/generated/articles-docs-client-side-rendering-cancellation.png
+id: cancellation
+title: Cancelling, pausing and resuming renders
+sidebar_label: Cancel, pause, resume
+crumb: '@remotion/web-renderer'
+---
+
+A render can be paused, resumed or cancelled with [`webRendererController()`](/docs/web-renderer/web-renderer-controller).  
+[`AbortSignal`](https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal)'s are also accepted.
+
+## Pausing and resuming a render<AvailableFrom v="4.0.552" />
+
+Create a controller for each render and pass it to [`renderMediaOnWeb()`](/docs/web-renderer/render-media-on-web#controller).
+
+```ts twoslash title="Start a media render"
+const composition = {
+  component: () => null,
+  durationInFrames: 300,
+  fps: 30,
+  width: 1920,
+  height: 1080,
+  id: 'my-composition',
+};
+
+// ---cut---
+import {renderMediaOnWeb, webRendererController} from '@remotion/web-renderer';
+
+const controller = webRendererController();
+await renderMediaOnWeb({composition, controller});
+```
+
+Use [`resume()`](/docs/web-renderer/web-renderer-controller#resume), [`pause()`](/docs/web-renderer/web-renderer-controller#pause) and [`isPaused()`](/docs/web-renderer/web-renderer-controller#ispaused) to create a button that pauses and resumes a render.
+
+```tsx twoslash title="PauseResumeButton.tsx"
+// @filename: use-is-paused.ts
+import type {WebRendererController} from '@remotion/web-renderer';
+export declare function useIsPaused(controller: WebRendererController): boolean;
+
+// @filename: PauseResumeButton.tsx
+// ---cut---
+import type {WebRendererController} from '@remotion/web-renderer';
+import {useIsPaused} from './use-is-paused';
+
+export const PauseResumeButton = ({controller}: {controller: WebRendererController}) => {
+  const paused = useIsPaused(controller);
+
+  return (
+    <button type="button" onClick={paused ? controller.resume : controller.pause}>
+      {paused ? 'Resume' : 'Pause'}
+    </button>
+  );
+};
+```
+
+<details>
+<summary>Show <code>useIsPaused()</code> implementation</summary>
+
+```ts twoslash title="use-is-paused.ts"
+import type {WebRendererController} from '@remotion/web-renderer';
+import {useSyncExternalStore} from 'react';
+
+export const useIsPaused = (controller: WebRendererController) => {
+  return useSyncExternalStore((notify) => {
+    const events = ['pause', 'resume', 'abort'] as const;
+    for (const event of events) {
+      controller.addEventListener(event, notify);
+    }
+    return () => {
+      for (const event of events) {
+        controller.removeEventListener(event, notify);
+      }
+    };
+  }, controller.isPaused);
+};
+```
+
+</details>
+
+## Cancelling a render
+
+Call [`controller.abort()`](/docs/web-renderer/web-renderer-controller#abort) to cancel a running or paused media render.  
+Check [`controller.signal.aborted`](/docs/web-renderer/web-renderer-controller#signal) in the `catch` block to detect cancellation.
+
+```tsx twoslash title="CancelMediaRenderButton.tsx"
+import type {WebRendererController} from '@remotion/web-renderer';
+
+export const CancelMediaRenderButton = ({controller}: {controller: WebRendererController}) => (
+  <button type="button" onClick={() => controller.abort()}>Cancel</button>
+);
+```
+
+## Using AbortController
+
+[`renderMediaOnWeb()`](/docs/web-renderer/render-media-on-web#signal), [`renderStillOnWeb()`](/docs/web-renderer/render-still-on-web#signal) and [`renderFramesOnWeb()`](/docs/web-renderer/render-frames-on-web) also accept the `signal` from an [`AbortController`](https://developer.mozilla.org/en-US/docs/Web/API/AbortController).
+
+## Detecting if a render was cancelled
+
+With either method of cancelling, the `controller.signal.aborted` signal becomes `true`.  
+If using an `AbortController`, `signal.aborted` becomes `true` as well.
+
+```ts twoslash title="Handle cancellation of a media render"
+declare const composition: Parameters<typeof renderMediaOnWeb>[0]['composition'];
+// ---cut---
+import {renderMediaOnWeb, webRendererController} from '@remotion/web-renderer';
+
+const controller = webRendererController();
+
+try {
+  await renderMediaOnWeb({composition, controller});
+} catch (error) {
+  if (!controller.signal.aborted) {
+    throw error;
+  }
+  console.log('Render cancelled');
+}
+```
+
+## See also
+
+- [`webRendererController()`](/docs/web-renderer/web-renderer-controller)
+- [`renderMediaOnWeb()`](/docs/web-renderer/render-media-on-web)

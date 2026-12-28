@@ -1,0 +1,94 @@
+import type {MeasuredCanvasSize} from '@remotion/studio-shared';
+import {createElement} from './codemod-element';
+import {applyCodemodChanges, type CodemodProject} from './codemod-project';
+import type {CodemodValue} from './codemod-value';
+import {addEffect as addEffectInSource} from './effect-operations';
+import {getEffectSource} from './effect-references';
+import {
+	composeSequenceNodePathRemappings,
+	getNodeEditResult,
+	getInsertedNodeReferences,
+	getRemappedNodePath,
+	getUnchangedStructureRemappings,
+	type NodeReference,
+} from './node-references';
+import {wrapNode} from './wrap-node';
+
+export type AddEffectOptions<Project extends CodemodProject> = {
+	project: Project;
+	node: NodeReference;
+	importName: string;
+	importPath: string;
+	props?: Record<string, CodemodValue>;
+	wrapInHtmlInCanvas: {
+		measuredSize: MeasuredCanvasSize | null;
+		from: number;
+		durationInFrames: number;
+		trimBefore: number;
+	} | null;
+};
+
+export const addEffect = <Project extends CodemodProject>({
+	project,
+	node,
+	importName,
+	importPath,
+	props = {},
+	wrapInHtmlInCanvas,
+}: AddEffectOptions<Project>) => {
+	const wrapped =
+		wrapInHtmlInCanvas === null
+			? null
+			: wrapNode({
+					project,
+					node,
+					measuredSize: wrapInHtmlInCanvas.measuredSize,
+					wrapper: createElement({
+						component: 'HtmlInCanvas',
+						importPath: 'remotion',
+						props: {
+							from: wrapInHtmlInCanvas.from,
+							durationInFrames: wrapInHtmlInCanvas.durationInFrames,
+							trimBefore: wrapInHtmlInCanvas.trimBefore,
+						},
+					}),
+				});
+	const target = wrapped
+		? getInsertedNodeReferences(wrapped.nodePathRemappings)[0]
+		: node;
+	if (!target) {
+		throw new Error('Could not locate the inserted wrapper');
+	}
+
+	const {filePath, input, length} = getEffectSource({
+		project: wrapped ? applyCodemodChanges(project, wrapped.changes) : project,
+		node: target,
+	});
+	const {output, formatted, effectLabel, nodeLabel, logLine} =
+		addEffectInSource({
+			input,
+			sequenceNodePath: target.nodePath,
+			effectName: importName,
+			effectImportPath: importPath,
+			effectConfig: props,
+		});
+	const effectRemappings = getUnchangedStructureRemappings({input, output});
+	const nodePathRemappings = wrapped
+		? composeSequenceNodePathRemappings(
+				wrapped.nodePathRemappings,
+				effectRemappings,
+			)
+		: effectRemappings;
+	return {
+		...getNodeEditResult({
+			project,
+			edits: [{filePath, output, nodePathRemappings}],
+		}),
+		editDetails: [{filePath, formatted, effectLabel, nodeLabel, logLine}],
+		insertedEffect: {
+			filePath,
+			nodePath: getRemappedNodePath(target.nodePath, effectRemappings),
+			effectIndex: length,
+		},
+	};
+};

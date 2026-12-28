@@ -1,0 +1,86 @@
+---
+image: https://remotion.media/docs/generated/articles-docs-cli-gpu.png
+crumb: CLI Reference
+sidebar_label: gpu
+title: npx remotion gpu
+---
+
+# npx remotion gpu<AvailableFrom v="4.0.52" />
+
+Shows which graphics features Chrome uses in the rendering environment.
+
+```bash
+npx remotion gpu --gl=angle
+```
+
+The command takes the same arguments for `--gl` as `npx remotion render` and also picks up the [`Config.setChromiumOpenGlRenderer()`](/docs/config#setchromiumopenglrenderer) option.  
+Try out different values to find which one is the best for your system.
+
+## Check the GPU on Linux<AvailableFrom v="4.0.552" />
+
+Run the command inside the container or machine that renders your video. Pass the same [`--gl`](/docs/gl-options) option to both commands.
+
+```bash
+npx remotion gpu --gl=angle-egl
+```
+
+With Chrome Headless Shell, look for the GPU name in the `GL renderer` line. For example, a Cloud Run instance with an NVIDIA L4 can report the following output.
+
+```text
+GL renderer: ANGLE (NVIDIA Corporation, NVIDIA L4/PCIe/SSE2, OpenGL ES 3.2 NVIDIA 580.196.07)
+webgl: enabled
+```
+
+If you see `SwiftShader` or `llvmpipe`, Chrome is rendering WebGL on the CPU.
+
+## Chrome for Testing
+
+```text title="Example output"
+Canvas: Hardware accelerated
+Canvas out-of-process rasterization: Enabled
+Direct Rendering Display Compositor: Disabled
+Compositing: Hardware accelerated
+Multiple Raster Threads: Enabled
+OpenGL: Enabled
+Rasterization: Hardware accelerated
+Raw Draw: Disabled
+Skia Graphite: Disabled
+Video Decode: Hardware accelerated
+Video Encode: Hardware accelerated
+WebGL: Hardware accelerated
+WebGL2: Hardware accelerated
+WebGPU: Hardware accelerated
+```
+
+The output should not be used for automated parsing, as it may change inbetween any Remotion and Chrome versions.
+
+## Flags
+
+### `--log`
+
+<Options id="log" />
+
+### `--gl`
+
+<Options id="gl" />
+
+### `--chromium-flags`<AvailableFrom v="4.0.543" />
+
+<Options id="chromium-flags" />
+
+### `--chromium-features`<AvailableFrom v="4.0.543" />
+
+<Options id="chromium-features" />
+
+### `--chromium-blink-features`<AvailableFrom v="4.0.543" />
+
+<Options id="chromium-blink-features" />
+
+### `--chrome-mode`<AvailableFrom v="4.0.248" />
+
+<Options id="chrome-mode" />
+
+## See also
+
+- [Source code of this command](https://github.com/remotion-dev/remotion/blob/main/packages/cli/src/gpu.ts)
+- [Using the GPU](/docs/gpu)
