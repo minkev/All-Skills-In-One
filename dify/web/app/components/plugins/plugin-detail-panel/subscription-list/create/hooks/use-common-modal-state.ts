@@ -1,0 +1,344 @@
+import type { TriggerPlugin } from '../../types'
+import type { SchemaItem } from '../components/modal-steps'
+import type { FormRefObject } from '@/app/components/base/form/types'
+import type {
+  TriggerLogEntity,
+  TriggerSubscriptionBuilder,
+} from '@/app/components/workflow/block-selector/types'
+import { useTimeout } from '@langgenius/dify-ui/use-timeout'
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { useCallback, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { SupportedCreationMethods } from '@/app/components/plugins/types'
+import { TriggerCredentialType } from '@/app/components/workflow/block-selector/types'
+import { toast } from '@/app/notifications'
+import {
+  buildTriggerSubscriptionMutationOptions,
+  createTriggerSubscriptionBuilderMutationOptions,
+  triggerSubscriptionBuilderLogsQueryOptions,
+  updateTriggerSubscriptionBuilderMutationOptions,
+  verifyAndUpdateTriggerSubscriptionBuilderMutationOptions,
+} from '@/service/trigger-queries'
+import { parsePluginErrorMessage } from '@/utils/error-parser'
+import {
+  buildSubscriptionPayload,
+  getConfirmButtonText,
+  getFirstFieldName,
+  getFormValues,
+  toSchemaWithTooltip,
+  useInitializeSubscriptionBuilder,
+  useSyncSubscriptionEndpoint,
+} from './use-common-modal-state.helpers'
+
+// ============================================================================
+// Types
+// ============================================================================
+
+export const ApiKeyStep = {
+  Verify: 'verify',
+  Configuration: 'configuration',
+} as const
+
+export type ApiKeyStep = (typeof ApiKeyStep)[keyof typeof ApiKeyStep]
+
+const CREDENTIAL_TYPE_MAP: Record<SupportedCreationMethods, TriggerCredentialType> = {
+  [SupportedCreationMethods.APIKEY]: TriggerCredentialType.ApiKey,
+  [SupportedCreationMethods.OAUTH]: TriggerCredentialType.Oauth2,
+  [SupportedCreationMethods.MANUAL]: TriggerCredentialType.Unauthorized,
+}
+
+export const MODAL_TITLE_KEY_MAP: Record<
+  SupportedCreationMethods,
+  'modal.apiKey.title' | 'modal.oauth.title' | 'modal.manual.title'
+> = {
+  [SupportedCreationMethods.APIKEY]: 'modal.apiKey.title',
+  [SupportedCreationMethods.OAUTH]: 'modal.oauth.title',
+  [SupportedCreationMethods.MANUAL]: 'modal.manual.title',
+}
+
+type UseCommonModalStateParams = {
+  plugin: TriggerPlugin
+  createType: SupportedCreationMethods
+  builder?: TriggerSubscriptionBuilder
+  onClose: () => void
+}
+
+type FormRefs = {
+  manualPropertiesFormRef: React.RefObject<FormRefObject | null>
+  subscriptionFormRef: React.RefObject<FormRefObject | null>
+  autoCommonParametersFormRef: React.RefObject<FormRefObject | null>
+  apiKeyCredentialsFormRef: React.RefObject<FormRefObject | null>
+}
+
+type UseCommonModalStateReturn = {
+  // State
+  currentStep: ApiKeyStep
+  subscriptionBuilder: TriggerSubscriptionBuilder | undefined
+  isVerifyingCredentials: boolean
+  isBuilding: boolean
+
+  // Form refs
+  formRefs: FormRefs
+
+  // Computed values
+  manualPropertiesSchema: SchemaItem[]
+  autoCommonParametersSchema: SchemaItem[]
+  apiKeyCredentialsSchema: SchemaItem[]
+  logData: { logs: TriggerLogEntity[] } | undefined
+  confirmButtonText: string
+
+  // Handlers
+  handleVerify: () => void
+  handleCreate: () => void
+  handleConfirm: () => void
+  handleManualPropertiesChange: () => void
+  handleApiKeyCredentialsChange: () => void
+}
+
+// ============================================================================
+// Hook Implementation
+// ============================================================================
+
+export const useCommonModalState = ({
+  plugin,
+  createType,
+  builder,
+  onClose,
+}: UseCommonModalStateParams): UseCommonModalStateReturn => {
+  const { t } = useTranslation(['pluginTrigger'])
+  const { provider, subscriptionSchema, subscriptionConstructor } = plugin
+
+  // State
+  const [currentStep, setCurrentStep] = useState<ApiKeyStep>(
+    createType === SupportedCreationMethods.APIKEY ? ApiKeyStep.Verify : ApiKeyStep.Configuration,
+  )
+  const [subscriptionBuilder, setSubscriptionBuilder] = useState<
+    TriggerSubscriptionBuilder | undefined
+  >(builder)
+  const subscriptionBuilderId = subscriptionBuilder?.id
+
+  // Form refs
+  const manualPropertiesFormRef = useRef<FormRefObject>(null)
+  const subscriptionFormRef = useRef<FormRefObject>(null)
+  const autoCommonParametersFormRef = useRef<FormRefObject>(null)
+  const apiKeyCredentialsFormRef = useRef<FormRefObject>(null)
+
+  // Mutations
+  const { mutate: verifyCredentials, isPending: isVerifyingCredentials } = useMutation(
+    verifyAndUpdateTriggerSubscriptionBuilderMutationOptions(),
+  )
+  const { mutateAsync: createBuilder } = useMutation(
+    createTriggerSubscriptionBuilderMutationOptions({ meta: { errorToast: false } }),
+  )
+  const { mutate: buildSubscription, isPending: isBuilding } = useMutation(
+    buildTriggerSubscriptionMutationOptions({ meta: { errorToast: false } }),
+  )
+  const { mutate: updateBuilder } = useMutation(
+    updateTriggerSubscriptionBuilderMutationOptions({ meta: { errorToast: false } }),
+  )
+
+  // Schemas
+  const manualPropertiesSchema = subscriptionSchema ?? []
+  const autoCommonParametersSchema = subscriptionConstructor?.parameters ?? []
+
+  const apiKeyCredentialsSchema: SchemaItem[] = toSchemaWithTooltip(
+    subscriptionConstructor?.credentials_schema,
+  ) as SchemaItem[]
+
+  // Log data for manual mode
+  const { data: logData } = useQuery({
+    ...triggerSubscriptionBuilderLogsQueryOptions(
+      provider,
+      subscriptionBuilderId,
+      createType === SupportedCreationMethods.MANUAL,
+    ),
+    refetchInterval: 3000,
+  })
+
+  const updateTimeout = useTimeout()
+
+  useInitializeSubscriptionBuilder({
+    createBuilder,
+    credentialType: CREDENTIAL_TYPE_MAP[createType],
+    provider,
+    subscriptionBuilder,
+    setSubscriptionBuilder,
+    t,
+  })
+
+  useSyncSubscriptionEndpoint({
+    endpoint: subscriptionBuilder?.endpoint,
+    isConfigurationStep: currentStep === ApiKeyStep.Configuration,
+    subscriptionFormRef,
+    t,
+  })
+
+  // Handle manual properties change
+  const handleManualPropertiesChange = () => {
+    if (!subscriptionBuilder) return
+
+    const formValues = manualPropertiesFormRef.current?.getFormValues({
+      needCheckValidatedValues: false,
+    }) || { values: {}, isCheckValidated: true }
+
+    updateTimeout.start(500, () => {
+      updateBuilder(
+        {
+          provider,
+          subscriptionBuilderId: subscriptionBuilder.id,
+          properties: formValues.values,
+        },
+        {
+          onError: (error: unknown) => {
+            const errorMessage =
+              parsePluginErrorMessage(error) ||
+              t(($) => $['modal.errors.updateFailed'], { ns: 'pluginTrigger' })
+            console.error('Failed to update subscription builder:', error)
+            toast.error(errorMessage)
+          },
+        },
+      )
+    })
+  }
+
+  // Handle API key credentials change
+  const handleApiKeyCredentialsChange = () => {
+    if (!apiKeyCredentialsSchema.length) return
+    apiKeyCredentialsFormRef.current?.setFields([
+      {
+        name: apiKeyCredentialsSchema[0]!.name,
+        errors: [],
+      },
+    ])
+  }
+
+  // Handle verify
+  const handleVerify = () => {
+    // Guard against uninitialized state
+    if (!subscriptionBuilderId) {
+      toast.error('Subscription builder not initialized')
+      return
+    }
+
+    const apiKeyCredentialsFormValues = getFormValues(apiKeyCredentialsFormRef)
+    const credentials = apiKeyCredentialsFormValues.values
+
+    if (!Object.keys(credentials).length) {
+      toast.error('Please fill in all required credentials')
+      return
+    }
+
+    const credentialFieldName = getFirstFieldName(credentials, apiKeyCredentialsSchema)
+
+    apiKeyCredentialsFormRef.current?.setFields([
+      {
+        name: credentialFieldName,
+        errors: [],
+      },
+    ])
+
+    verifyCredentials(
+      {
+        provider,
+        subscriptionBuilderId,
+        credentials,
+      },
+      {
+        onSuccess: () => {
+          toast.success(t(($) => $['modal.apiKey.verify.success'], { ns: 'pluginTrigger' }))
+          setCurrentStep(ApiKeyStep.Configuration)
+        },
+        onError: (error: unknown) => {
+          const errorMessage =
+            parsePluginErrorMessage(error) ||
+            t(($) => $['modal.apiKey.verify.error'], { ns: 'pluginTrigger' })
+          apiKeyCredentialsFormRef.current?.setFields([
+            {
+              name: credentialFieldName,
+              errors: [errorMessage],
+            },
+          ])
+        },
+      },
+    )
+  }
+
+  // Handle create
+  const handleCreate = useCallback(() => {
+    if (!subscriptionBuilder) {
+      toast.error('Subscription builder not found')
+      return
+    }
+
+    const params = buildSubscriptionPayload({
+      provider,
+      subscriptionBuilderId: subscriptionBuilder.id,
+      createType,
+      subscriptionFormValues: getFormValues(subscriptionFormRef),
+      autoCommonParametersSchemaLength: autoCommonParametersSchema.length,
+      autoCommonParametersFormValues: getFormValues(autoCommonParametersFormRef),
+      manualPropertiesSchemaLength: manualPropertiesSchema.length,
+      manualPropertiesFormValues: getFormValues(manualPropertiesFormRef),
+    })
+
+    if (!params) return
+
+    buildSubscription(params, {
+      onSuccess: () => {
+        onClose()
+      },
+      onError: (error: unknown) => {
+        const errorMessage =
+          parsePluginErrorMessage(error) ||
+          t(($) => $['subscription.createFailed'], { ns: 'pluginTrigger' })
+        toast.error(errorMessage)
+      },
+    })
+  }, [
+    subscriptionBuilder,
+    provider,
+    createType,
+    autoCommonParametersSchema.length,
+    manualPropertiesSchema.length,
+    buildSubscription,
+    onClose,
+    t,
+  ])
+
+  // Handle confirm (dispatch based on step)
+  const handleConfirm = () => {
+    if (currentStep === ApiKeyStep.Verify) handleVerify()
+    else handleCreate()
+  }
+
+  // Confirm button text
+  const confirmButtonText = getConfirmButtonText({
+    isVerifyStep: currentStep === ApiKeyStep.Verify,
+    isVerifyingCredentials,
+    isBuilding,
+    t,
+  })
+
+  return {
+    currentStep,
+    subscriptionBuilder,
+    isVerifyingCredentials,
+    isBuilding,
+    formRefs: {
+      manualPropertiesFormRef,
+      subscriptionFormRef,
+      autoCommonParametersFormRef,
+      apiKeyCredentialsFormRef,
+    },
+    manualPropertiesSchema,
+    autoCommonParametersSchema,
+    apiKeyCredentialsSchema,
+    logData,
+    confirmButtonText,
+    handleVerify,
+    handleCreate,
+    handleConfirm,
+    handleManualPropertiesChange,
+    handleApiKeyCredentialsChange,
+  }
+}

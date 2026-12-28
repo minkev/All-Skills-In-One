@@ -1,0 +1,16 @@
+{
+  "extends": "@dify/tsconfig/react.json",
+  "compilerOptions": {
+    "allowImportingTsExtensions": true,
+    "allowJs": true,
+    "incremental": true,
+    "paths": {
+      "@/*": ["./*"],
+      "~@/*": ["./*"]
+    },
+    "resolveJsonModule": true,
+    "types": ["vite/client", "vite-plus/test/globals", "vite-plus/test/matchers", "node"]
+  },
+  "include": ["**/*.ts", "**/*.tsx"],
+  "exclude": ["node_modules", "dist", ".cloudflare"]
+}

@@ -1,0 +1,18 @@
+import { cn } from '@langgenius/dify-ui/cn'
+
+type EffectProps = {
+  className?: string
+}
+
+const Effect = ({ className }: EffectProps) => {
+  return (
+    <div
+      className={cn(
+        'absolute size-28 rounded-full bg-util-colors-blue-brand-blue-brand-500 blur-[80px]',
+        className,
+      )}
+    />
+  )
+}
+
+export default Effect

@@ -1,0 +1,78 @@
+import type { PluginCategoryEnum, PluginDeclaration } from '../../types'
+import { memo } from 'react'
+import { InstallStep } from '../../types'
+import Installed from '../base/installed'
+import useRefreshPluginList from '../hooks/use-refresh-plugin-list'
+import Install from './steps/install'
+
+type Props = {
+  step: InstallStep
+  onStepChange: (step: InstallStep) => void
+  onStartToInstall: () => void
+  setIsInstalling: (isInstalling: boolean) => void
+  onClose: () => void
+  uniqueIdentifier: string | null
+  manifest: PluginDeclaration | null
+  errorMsg: string | null
+  installContextCategory?: PluginCategoryEnum
+  onError: (errorMsg: string) => void
+}
+
+const ReadyToInstall = ({
+  step,
+  onStepChange,
+  onStartToInstall,
+  setIsInstalling,
+  onClose,
+  uniqueIdentifier,
+  manifest,
+  errorMsg,
+  installContextCategory,
+  onError,
+}: Props) => {
+  const { refreshPluginList } = useRefreshPluginList()
+
+  const handleInstalled = (notRefresh?: boolean) => {
+    onStepChange(InstallStep.installed)
+    if (!notRefresh) refreshPluginList(manifest)
+    setIsInstalling(false)
+  }
+
+  const handleFailed = (errorMsg?: string) => {
+    onStepChange(InstallStep.installFailed)
+    setIsInstalling(false)
+    if (errorMsg) onError(errorMsg)
+  }
+
+  const completedSteps: InstallStep[] = [
+    InstallStep.uploadFailed,
+    InstallStep.installed,
+    InstallStep.installFailed,
+  ]
+  const failedSteps: InstallStep[] = [InstallStep.uploadFailed, InstallStep.installFailed]
+
+  return (
+    <>
+      {step === InstallStep.readyToInstall && (
+        <Install
+          uniqueIdentifier={uniqueIdentifier!}
+          payload={manifest!}
+          onCancel={onClose}
+          onInstalled={handleInstalled}
+          onFailed={handleFailed}
+          onStartToInstall={onStartToInstall}
+        />
+      )}
+      {completedSteps.includes(step) && (
+        <Installed
+          payload={manifest}
+          isFailed={failedSteps.includes(step)}
+          errMsg={errorMsg}
+          installContextCategory={installContextCategory}
+          onCancel={onClose}
+        />
+      )}
+    </>
+  )
+}
+export default memo(ReadyToInstall)

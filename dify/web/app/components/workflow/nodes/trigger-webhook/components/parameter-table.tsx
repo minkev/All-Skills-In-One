@@ -1,0 +1,114 @@
+import type { WebhookParameter } from '../types'
+import type { ColumnConfig, GenericTableRow } from './generic-table'
+import { useTranslation } from 'react-i18next'
+import { VarType } from '@/app/components/workflow/types'
+import { createParameterTypeOptions, normalizeParameterType } from '../utils/parameter-type-utils'
+import GenericTable from './generic-table'
+
+type ParameterTableProps = {
+  title: string
+  parameters: WebhookParameter[]
+  onChange: (params: WebhookParameter[]) => void
+  readonly?: boolean
+  placeholder?: string
+  contentType?: string
+}
+
+const ParameterTable = ({
+  title,
+  parameters,
+  onChange,
+  readonly,
+  placeholder,
+  contentType,
+}: ParameterTableProps) => {
+  const { t } = useTranslation(['workflowIntegrations'])
+
+  // React Compiler keeps this array stable; a new one on every render would reset the Select state.
+  const typeOptions = createParameterTypeOptions(contentType)
+
+  // Define columns based on component type - matching prototype design
+  const columns: ColumnConfig[] = [
+    {
+      key: 'key',
+      title: t(($) => $['nodes.triggerWebhook.varName'], { ns: 'workflowIntegrations' }),
+      type: 'input',
+      width: 'flex-1',
+      placeholder: t(($) => $['nodes.triggerWebhook.varNamePlaceholder'], {
+        ns: 'workflowIntegrations',
+      }),
+    },
+    {
+      key: 'type',
+      title: t(($) => $['nodes.triggerWebhook.varType'], { ns: 'workflowIntegrations' }),
+      type: 'select',
+      width: 'w-30',
+      placeholder: t(($) => $['nodes.triggerWebhook.varType'], { ns: 'workflowIntegrations' }),
+      options: typeOptions,
+    },
+    {
+      key: 'required',
+      title: t(($) => $['nodes.triggerWebhook.required'], { ns: 'workflowIntegrations' }),
+      type: 'switch',
+      width: 'w-22',
+    },
+  ]
+
+  // Choose sensible default type for new rows according to content type
+  const defaultTypeValue: VarType = typeOptions[0]?.value ?? VarType.string
+
+  // Empty row template for new rows
+  const emptyRowData: GenericTableRow = {
+    key: '',
+    type: defaultTypeValue,
+    required: false,
+  }
+
+  const tableData: GenericTableRow[] = parameters.map((param) => ({
+    key: param.name,
+    type: param.type,
+    required: param.required,
+  }))
+
+  const handleDataChange = (data: GenericTableRow[]) => {
+    // For text/plain, enforce single text body semantics: keep only first non-empty row and force string type
+    // For application/octet-stream, enforce single file body semantics: keep only first non-empty row and force file type
+    const isTextPlain = (contentType || '').toLowerCase() === 'text/plain'
+    const isOctetStream = (contentType || '').toLowerCase() === 'application/octet-stream'
+
+    const normalized = data
+      .filter((row) => typeof row.key === 'string' && row.key.trim() !== '')
+      .map((row) => ({
+        name: String(row.key),
+        type: isTextPlain
+          ? VarType.string
+          : isOctetStream
+            ? VarType.file
+            : normalizeParameterType(row.type as string),
+        required: Boolean(row.required),
+      }))
+
+    const newParams: WebhookParameter[] =
+      isTextPlain || isOctetStream ? normalized.slice(0, 1) : normalized
+
+    onChange(newParams)
+  }
+
+  return (
+    <GenericTable
+      title={title}
+      columns={columns}
+      data={tableData}
+      onChange={handleDataChange}
+      readonly={readonly}
+      placeholder={
+        placeholder ||
+        t(($) => $['nodes.triggerWebhook.noParameters'], { ns: 'workflowIntegrations' })
+      }
+      emptyRowData={emptyRowData}
+      showHeader={true}
+    />
+  )
+}
+
+export default ParameterTable

@@ -1,0 +1,162 @@
+import type { PipelineDslDialogHandles } from '../dsl/pipeline-dsl-dialogs'
+import type { WorkflowProps } from '@/app/components/workflow'
+import type { Shape as HooksStoreShape } from '@/app/components/workflow/hooks-store/store'
+import { createAlertDialogHandle } from '@langgenius/dify-ui/alert-dialog'
+import { createDialogHandle } from '@langgenius/dify-ui/dialog'
+import { useAtomValue } from 'jotai'
+import { useCallback, useState } from 'react'
+import { WorkflowWithInnerContext } from '@/app/components/workflow'
+import { useSetWorkflowVarsWithValue } from '@/app/components/workflow/hooks/use-fetch-workflow-inspect-vars'
+import { useInspectVarsCrudCommon as useInspectVarsCrud } from '@/app/components/workflow/hooks/use-inspect-vars-crud-common'
+import { useWorkflowStore } from '@/app/components/workflow/store/workflow'
+import { useDatasetDetailContext } from '@/context/dataset-detail'
+import { permissionContextAtom } from '@/context/permission-state'
+import { getDatasetACLCapabilities } from '@/utils/permission'
+import { PipelineDslDialogs } from '../dsl/pipeline-dsl-dialogs'
+import { usePipelineDslExport } from '../dsl/use-pipeline-dsl-export'
+import { useAvailableNodesMetaData } from '../hooks/use-available-nodes-meta-data'
+import { useFileSettings } from '../hooks/use-file-settings'
+import { useNodesSyncDraftByCanEdit } from '../hooks/use-nodes-sync-draft'
+import { usePipelineRefreshDraft } from '../hooks/use-pipeline-refresh-draft'
+import { usePipelineRunByCanEdit } from '../hooks/use-pipeline-run'
+import { usePipelineStartRunByCanEdit } from '../hooks/use-pipeline-start-run'
+import RagPipelinePanel from './panel'
+import RagPipelineChildren from './rag-pipeline-children'
+
+type RagPipelineMainProps = Pick<WorkflowProps, 'nodes' | 'edges' | 'viewport'>
+const RagPipelineMain = ({ nodes, edges, viewport }: RagPipelineMainProps) => {
+  const workflowStore = useWorkflowStore()
+  const { dataset } = useDatasetDetailContext()
+  const permissionContext = useAtomValue(permissionContextAtom)
+  const datasetACLCapabilities = getDatasetACLCapabilities(dataset, permissionContext)
+
+  type WorkflowDataUpdatePayload = {
+    rag_pipeline_variables?: Parameters<
+      NonNullable<ReturnType<typeof workflowStore.getState>['setRagPipelineVariables']>
+    >[0]
+    environment_variables?: Parameters<
+      ReturnType<typeof workflowStore.getState>['setEnvironmentVariables']
+    >[0]
+  }
+
+  const handleWorkflowDataUpdate = (payload: WorkflowDataUpdatePayload) => {
+    const { rag_pipeline_variables, environment_variables } = payload
+    if (rag_pipeline_variables) {
+      const { setRagPipelineVariables } = workflowStore.getState()
+      setRagPipelineVariables?.(rag_pipeline_variables)
+    }
+    if (environment_variables) {
+      const { setEnvironmentVariables } = workflowStore.getState()
+      setEnvironmentVariables(environment_variables)
+    }
+  }
+
+  const { doSyncWorkflowDraft, syncWorkflowDraftWhenPageClose } = useNodesSyncDraftByCanEdit(
+    datasetACLCapabilities.canEdit,
+  )
+  const { handleRefreshWorkflowDraft } = usePipelineRefreshDraft()
+  const {
+    handleBackupDraft,
+    handleLoadBackupDraft,
+    handleRestoreFromPublishedWorkflow,
+    handleRun,
+    handleStopRun,
+  } = usePipelineRunByCanEdit(datasetACLCapabilities.canEdit)
+  const { handleStartWorkflowRun, handleWorkflowStartRunInWorkflow } = usePipelineStartRunByCanEdit(
+    datasetACLCapabilities.canEdit,
+  )
+  const availableNodesMetaData = useAvailableNodesMetaData()
+  const [dslDialogs] = useState<PipelineDslDialogHandles>(() => ({
+    export: createAlertDialogHandle(),
+    import: createDialogHandle(),
+  }))
+  const { exportDraft, exportDSL } = usePipelineDslExport(doSyncWorkflowDraft)
+  const handleExportDSL = () => {
+    void exportDraft().then((result) => {
+      if (result.status === 'confirmation-required')
+        dslDialogs.export.openWithPayload(result.secretEnvList)
+    })
+  }
+  const handleImportDSL = useCallback(() => {
+    dslDialogs.import.open(null)
+  }, [dslDialogs.import])
+  const clearContextMenuTarget = () => {
+    workflowStore.setState({ contextMenuTarget: undefined })
+  }
+
+  const fileSettings = useFileSettings()
+  const { fetchInspectVars } = useSetWorkflowVarsWithValue()
+  const {
+    fetchInspectVarValue,
+    editInspectVarValue,
+    renameInspectVarName,
+    appendNodeInspectVars,
+    deleteInspectVar,
+    deleteNodeInspectorVars,
+    deleteAllInspectorVars,
+    resetToLastRunVar,
+    invalidateSysVarValues,
+    resetConversationVar,
+    invalidateConversationVarValues,
+  } = useInspectVarsCrud()
+
+  const hooksStore = {
+    availableNodesMetaData,
+    syncWorkflowDraftWhenPageClose,
+    doSyncWorkflowDraft,
+    handleRefreshWorkflowDraft,
+    handleBackupDraft,
+    handleLoadBackupDraft,
+    handleRestoreFromPublishedWorkflow,
+    handleRun,
+    handleStopRun,
+    handleStartWorkflowRun,
+    handleWorkflowStartRunInWorkflow,
+    fetchInspectVars,
+    fetchInspectVarValue,
+    editInspectVarValue,
+    renameInspectVarName,
+    appendNodeInspectVars,
+    deleteInspectVar,
+    deleteNodeInspectorVars,
+    deleteAllInspectorVars,
+    resetToLastRunVar,
+    invalidateSysVarValues,
+    resetConversationVar,
+    invalidateConversationVarValues,
+    accessControl: {
+      canEdit: datasetACLCapabilities.canEdit,
+      canRun: datasetACLCapabilities.canPipelineTest,
+      canImportExportDSL: datasetACLCapabilities.canImportExportDSL,
+      canReleaseAndVersion: datasetACLCapabilities.canPipelineRelease,
+    },
+    fileSettings,
+  }
+
+  return (
+    <>
+      <WorkflowWithInnerContext
+        nodes={nodes}
+        edges={edges}
+        viewport={viewport}
+        hooksStore={hooksStore as unknown as Partial<HooksStoreShape>}
+        onExportDSL={datasetACLCapabilities.canImportExportDSL ? handleExportDSL : undefined}
+        onImportDSL={datasetACLCapabilities.canImportExportDSL ? handleImportDSL : undefined}
+        onWorkflowDataUpdate={handleWorkflowDataUpdate}
+        sidePanel={<RagPipelinePanel />}
+      >
+        <RagPipelineChildren />
+      </WorkflowWithInnerContext>
+      {datasetACLCapabilities.canImportExportDSL && (
+        <PipelineDslDialogs
+          handles={dslDialogs}
+          onBackup={exportDraft}
+          onExport={exportDSL}
+          onImport={clearContextMenuTarget}
+        />
+      )}
+    </>
+  )
+}
+
+export default RagPipelineMain

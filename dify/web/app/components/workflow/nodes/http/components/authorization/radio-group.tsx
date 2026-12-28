@@ -1,0 +1,54 @@
+import { cn } from '@langgenius/dify-ui/cn'
+
+type Option = {
+  value: string
+  label: string
+}
+
+type ItemProps = {
+  title: string
+  onClick: () => void
+  isSelected: boolean
+}
+const Item = ({ title, onClick, isSelected }: ItemProps) => {
+  return (
+    <button
+      type="button"
+      className={cn(
+        'flex h-8 grow appearance-none items-center rounded-md border border-components-option-card-option-border bg-components-option-card-option-bg px-2 text-start system-sm-regular text-text-secondary',
+        !isSelected &&
+          'hover:border-components-option-card-option-border-hover hover:bg-components-option-card-option-bg-hover hover:shadow-xs',
+        isSelected &&
+          'cursor-default border-[1.5px] border-components-option-card-option-selected-border bg-components-option-card-option-selected-bg system-sm-medium shadow-xs',
+      )}
+      onClick={onClick}
+    >
+      {title}
+    </button>
+  )
+}
+
+type Props = {
+  options: Option[]
+  value: string
+  onChange: (value: string) => void
+}
+
+const RadioGroup = ({ options, value, onChange }: Props) => {
+  const handleChange = (value: string) => {
+    return () => onChange(value)
+  }
+  return (
+    <div className="flex space-x-2">
+      {options.map((option) => (
+        <Item
+          key={option.value}
+          title={option.label}
+          onClick={handleChange(option.value)}
+          isSelected={option.value === value}
+        />
+      ))}
+    </div>
+  )
+}
+export default RadioGroup

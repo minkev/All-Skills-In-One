@@ -1,0 +1,68 @@
+import type { VariantProps } from 'class-variance-authority'
+import type { ComponentProps } from 'react'
+import { cn } from '@langgenius/dify-ui/cn'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@langgenius/dify-ui/tooltip'
+import { cva } from 'class-variance-authority'
+import FileTypeIcon from '@/app/components/base/file-uploader/file-type-icon'
+import { getFileAppearanceType } from '@/app/components/base/file-uploader/utils'
+import ImageRender from './image-render'
+
+const fileThumbVariants = cva('flex items-center justify-center', {
+  variants: {
+    size: {
+      sm: 'size-6',
+      md: 'size-8',
+    },
+  },
+  defaultVariants: {
+    size: 'sm',
+  },
+})
+
+type FileEntity = {
+  name: string
+  size: number
+  extension: string
+  mimeType: string
+  sourceUrl: string
+}
+
+type FileThumbProps = Omit<ComponentProps<'button'>, 'children' | 'onError'> & {
+  file: FileEntity
+  onError?: (file: FileEntity) => void
+} & VariantProps<typeof fileThumbVariants>
+
+const FileThumb = ({ file, size, className, onError, ...props }: FileThumbProps) => {
+  const { name, mimeType, sourceUrl } = file
+  const isImage = mimeType.startsWith('image/')
+
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            aria-label={name}
+            className={cn(
+              fileThumbVariants({ size, className }),
+              'border-0 bg-transparent p-0',
+              isImage
+                ? 'p-px'
+                : 'rounded-md border-[0.5px] border-components-panel-border bg-components-panel-on-panel-item-bg shadow-xs hover:bg-components-panel-on-panel-item-bg-alt',
+            )}
+            {...props}
+          >
+            {isImage ? (
+              <ImageRender sourceUrl={sourceUrl} name={name} onError={() => onError?.(file)} />
+            ) : (
+              <FileTypeIcon type={getFileAppearanceType(name, mimeType)} size="sm" />
+            )}
+          </button>
+        }
+      />
+      <TooltipContent>{name}</TooltipContent>
+    </Tooltip>
+  )
+}
+
+export default FileThumb

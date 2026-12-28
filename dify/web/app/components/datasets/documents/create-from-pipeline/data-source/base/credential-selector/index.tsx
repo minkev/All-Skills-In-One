@@ -1,0 +1,60 @@
+import type { DatasourceCredentialResponse } from '@dify/contracts/api/console/auth/types.gen'
+import { cn } from '@langgenius/dify-ui/cn'
+import { Popover, PopoverContent, PopoverTrigger } from '@langgenius/dify-ui/popover'
+import { memo, useEffect, useState } from 'react'
+import List from './list'
+import Trigger from './trigger'
+
+export type CredentialSelectorProps = {
+  currentCredentialId: string
+  onCredentialChange: (credentialId: string) => void
+  credentials: Array<DatasourceCredentialResponse>
+}
+
+const CredentialSelector = ({
+  currentCredentialId,
+  onCredentialChange,
+  credentials,
+}: CredentialSelectorProps) => {
+  const [open, setOpen] = useState(false)
+
+  const currentCredential = credentials.find((cred) => cred.id === currentCredentialId)
+
+  useEffect(() => {
+    if (!currentCredential && credentials.length) {
+      const fallbackCredential = credentials.find((credential) => credential.is_default)
+      onCredentialChange((fallbackCredential ?? credentials[0]!).id)
+    }
+  }, [currentCredential, credentials, onCredentialChange])
+
+  const handleCredentialChange = (credentialId: string) => {
+    onCredentialChange(credentialId)
+    setOpen(false)
+  }
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        nativeButton={false}
+        render={(props, state) => (
+          <div {...props} className={cn('grow overflow-hidden', props.className)}>
+            <Trigger currentCredential={currentCredential} isOpen={state.open} />
+          </div>
+        )}
+      />
+      <PopoverContent
+        align="start"
+        sideOffset={4}
+        className="border-none bg-transparent shadow-none"
+      >
+        <List
+          currentCredentialId={currentCredentialId}
+          credentials={credentials}
+          onCredentialChange={handleCredentialChange}
+        />
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+export default memo(CredentialSelector)

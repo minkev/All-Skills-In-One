@@ -1,0 +1,528 @@
+{
+ "source_sha256": "ef28974a40c592298a719680d77c57c40bc68079afa826b835429b0daeb51681",
+ "release_ready": true,
+ "pending": [],
+ "waived": [
+  {
+   "channel": "reddit",
+   "action": "search",
+   "reason": "Reddit returns HTTP 403 'blocked by network security' on /by_id JSON endpoint from the test network exit; not modified in 1.6.3; approved by maintainer"
+  },
+  {
+   "channel": "reddit",
+   "action": "subreddit",
+   "reason": "Reddit returns HTTP 403 'blocked by network security' on /r/python/hot.json from the test network exit; not modified in 1.6.3; approved by maintainer"
+  },
+  {
+   "channel": "facebook",
+   "action": "search",
+   "reason": "Facebook OpenCLI search returns no data across tested public queries (OpenAI, NASA, Python) and public-web fallback has no in-scope results; not modified in 1.6.3; approved by maintainer"
+  },
+  {
+   "channel": "twitter",
+   "action": "search",
+   "reason": "X login on the test machine has expired (NEED_LOGIN); approved by maintainer for 1.6.3"
+  },
+  {
+   "channel": "twitter",
+   "action": "profile",
+   "reason": "X login on the test machine has expired (NEED_LOGIN); approved by maintainer for 1.6.3"
+  },
+  {
+   "channel": "twitter",
+   "action": "tweets",
+   "reason": "X login on the test machine has expired (NEED_LOGIN); approved by maintainer for 1.6.3"
+  },
+  {
+   "channel": "twitter",
+   "action": "thread",
+   "reason": "X login on the test machine has expired (NEED_LOGIN); approved by maintainer for 1.6.3"
+  },
+  {
+   "channel": "instagram",
+   "action": "search",
+   "reason": "No Instagram login on the test machine (NEED_LOGIN); approved by maintainer for 1.6.3"
+  },
+  {
+   "channel": "instagram",
+   "action": "profile",
+   "reason": "No Instagram login on the test machine (NEED_LOGIN); approved by maintainer for 1.6.3"
+  },
+  {
+   "channel": "instagram",
+   "action": "posts",
+   "reason": "No Instagram login on the test machine (NEED_LOGIN); approved by maintainer for 1.6.3"
+  },
+  {
+   "channel": "xiaohongshu",
+   "action": "search",
+   "reason": "Xiaohongshu login on the test machine has expired (NEED_LOGIN); approved by maintainer for 1.6.3"
+  },
+  {
+   "channel": "xiaohongshu",
+   "action": "read",
+   "reason": "Xiaohongshu login on the test machine has expired (NEED_LOGIN); approved by maintainer for 1.6.3"
+  },
+  {
+   "channel": "xiaohongshu",
+   "action": "comments",
+   "reason": "Xiaohongshu login on the test machine has expired (NEED_LOGIN); approved by maintainer for 1.6.3"
+  },
+  {
+   "channel": "xueqiu",
+   "action": "hot_posts",
+   "reason": "No active Xueqiu community browser session on the test machine (UPSTREAM_BROKEN/session required; quote and search passed); approved by maintainer for 1.6.3"
+  },
+  {
+   "channel": "xueqiu",
+   "action": "hot_stocks",
+   "reason": "No active Xueqiu community browser session on the test machine (NEED_LOGIN; quote and search passed); approved by maintainer for 1.6.3"
+  }
+ ],
+ "results": [
+  {
+   "channel": "bilibili",
+   "action": "hot",
+   "method": "real-cli",
+   "backend": "bili-cli",
+   "item_count": 2,
+   "at": "2026-12-22T08:15:55.627818+00:00",
+   "os": "Darwin",
+   "source_sha256": "ef28974a40c592298a719680d77c57c40bc68079afa826b835429b0daeb51681",
+   "passed": true,
+   "error": null
+  },
+  {
+   "channel": "bilibili",
+   "action": "read",
+   "method": "real-cli",
+   "backend": "bili-cli",
+   "item_count": 1,
+   "at": "2026-12-22T08:15:55.076612+00:00",
+   "os": "Darwin",
+   "source_sha256": "ef28974a40c592298a719680d77c57c40bc68079afa826b835429b0daeb51681",
+   "passed": true,
+   "error": null
+  },
+  {
+   "channel": "bilibili",
+   "action": "search",
+   "method": "real-cli",
+   "backend": "bili-cli",
+   "item_count": 2,
+   "at": "2026-12-22T08:15:54.601584+00:00",
+   "os": "Darwin",
+   "source_sha256": "ef28974a40c592298a719680d77c57c40bc68079afa826b835429b0daeb51681",
+   "passed": true,
+   "error": null
+  },
+  {
+   "channel": "bilibili",
+   "action": "subtitle",
+   "method": "real-cli",
+   "backend": "bili-cli",
+   "item_count": 1,
+   "at": "2026-12-22T08:15:56.458319+00:00",
+   "os": "Darwin",
+   "source_sha256": "ef28974a40c592298a719680d77c57c40bc68079afa826b835429b0daeb51681",
+   "passed": true,
+   "error": null
+  },
+  {
+   "channel": "boss",
+   "action": "read",
+   "method": "real-cli",
+   "backend": "opencli",
+   "item_count": 1,
+   "at": "2026-12-22T08:16:23.855693+00:00",
+   "os": "Darwin",
+   "source_sha256": "ef28974a40c592298a719680d77c57c40bc68079afa826b835429b0daeb51681",
+   "passed": true,
+   "error": null
+  },
+  {
+   "channel": "boss",
+   "action": "search",
+   "method": "real-cli",
+   "backend": "opencli",
+   "item_count": 3,
+   "at": "2026-12-22T08:16:14.322685+00:00",
+   "os": "Darwin",
+   "source_sha256": "ef28974a40c592298a719680d77c57c40bc68079afa826b835429b0daeb51681",
+   "passed": true,
+   "error": null
+  },
+  {
+   "channel": "facebook",
+   "action": "profile",
+   "method": "real-cli",
+   "backend": "opencli",
+   "item_count": 1,
+   "at": "2026-12-22T08:15:39.105680+00:00",
+   "os": "Darwin",
+   "source_sha256": "ef28974a40c592298a719680d77c57c40bc68079afa826b835429b0daeb51681",
+   "passed": true,
+   "error": null
+  },
+  {
+   "channel": "facebook",
+   "action": "search",
+   "method": "real-cli",
+   "backend": null,
+   "item_count": 0,
+   "at": "2026-12-22T08:15:30.464237+00:00",
+   "os": "Darwin",
+   "source_sha256": "ef28974a40c592298a719680d77c57c40bc68079afa826b835429b0daeb51681",
+   "passed": false,
+   "error": "UPSTREAM_BROKEN"
+  },
+  {
+   "channel": "github",
+   "action": "read",
+   "method": "real-cli",
+   "backend": "gh",
+   "item_count": 1,
+   "at": "2026-12-22T08:13:22.021476+00:00",
+   "os": "Darwin",
+   "source_sha256": "ef28974a40c592298a719680d77c57c40bc68079afa826b835429b0daeb51681",
+   "passed": true,
+   "error": null
+  },
+  {
+   "channel": "github",
+   "action": "search",
+   "method": "real-cli",
+   "backend": "gh",
+   "item_count": 2,
+   "at": "2026-12-22T08:13:18.065883+00:00",
+   "os": "Darwin",
+   "source_sha256": "ef28974a40c592298a719680d77c57c40bc68079afa826b835429b0daeb51681",
+   "passed": true,
+   "error": null
+  },
+  {
+   "channel": "instagram",
+   "action": "posts",
+   "method": "real-cli",
+   "backend": null,
+   "item_count": 0,
+   "at": "2026-12-22T08:15:53.488223+00:00",
+   "os": "Darwin",
+   "source_sha256": "ef28974a40c592298a719680d77c57c40bc68079afa826b835429b0daeb51681",
+   "passed": false,
+   "error": "NEED_LOGIN"
+  },
+  {
+   "channel": "instagram",
+   "action": "profile",
+   "method": "real-cli",
+   "backend": null,
+   "item_count": 0,
+   "at": "2026-12-22T08:15:50.375686+00:00",
+   "os": "Darwin",
+   "source_sha256": "ef28974a40c592298a719680d77c57c40bc68079afa826b835429b0daeb51681",
+   "passed": false,
+   "error": "NEED_LOGIN"
+  },
+  {
+   "channel": "instagram",
+   "action": "search",
+   "method": "real-cli",
+   "backend": null,
+   "item_count": 0,
+   "at": "2026-12-22T08:15:44.995974+00:00",
+   "os": "Darwin",
+   "source_sha256": "ef28974a40c592298a719680d77c57c40bc68079afa826b835429b0daeb51681",
+   "passed": false,
+   "error": "NEED_LOGIN"
+  },
+  {
+   "channel": "linkedin",
+   "action": "jobs",
+   "method": "real-cli",
+   "backend": "public-web",
+   "item_count": 2,
+   "at": "2026-12-22T08:44:23.109579+00:00",
+   "os": "Darwin",
+   "source_sha256": "ef28974a40c592298a719680d77c57c40bc68079afa826b835429b0daeb51681",
+   "passed": true,
+   "error": null
+  },
+  {
+   "channel": "linkedin",
+   "action": "read",
+   "method": "real-cli",
+   "backend": "public-web",
+   "item_count": 1,
+   "at": "2026-12-22T08:44:23.109581+00:00",
+   "os": "Darwin",
+   "source_sha256": "ef28974a40c592298a719680d77c57c40bc68079afa826b835429b0daeb51681",
+   "passed": true,
+   "error": null
+  },
+  {
+   "channel": "reddit",
+   "action": "read",
+   "method": "real-cli",
+   "backend": "opencli",
+   "item_count": 1,
+   "at": "2026-12-22T08:44:23.109393+00:00",
+   "os": "Darwin",
+   "source_sha256": "ef28974a40c592298a719680d77c57c40bc68079afa826b835429b0daeb51681",
+   "passed": true,
+   "error": null
+  },
+  {
+   "channel": "reddit",
+   "action": "search",
+   "method": "real-cli",
+   "backend": null,
+   "item_count": 0,
+   "at": "2026-12-22T08:14:29.906812+00:00",
+   "os": "Darwin",
+   "source_sha256": "ef28974a40c592298a719680d77c57c40bc68079afa826b835429b0daeb51681",
+   "passed": false,
+   "error": "UPSTREAM_BROKEN"
+  },
+  {
+   "channel": "reddit",
+   "action": "subreddit",
+   "method": "real-cli",
+   "backend": null,
+   "item_count": 0,
+   "at": "2026-12-22T08:14:45.590599+00:00",
+   "os": "Darwin",
+   "source_sha256": "ef28974a40c592298a719680d77c57c40bc68079afa826b835429b0daeb51681",
+   "passed": false,
+   "error": "UPSTREAM_BROKEN"
+  },
+  {
+   "channel": "twitter",
+   "action": "profile",
+   "method": "real-cli",
+   "backend": null,
+   "item_count": 0,
+   "at": "2026-12-22T08:13:29.617759+00:00",
+   "os": "Darwin",
+   "source_sha256": "ef28974a40c592298a719680d77c57c40bc68079afa826b835429b0daeb51681",
+   "passed": false,
+   "error": "NEED_LOGIN"
+  },
+  {
+   "channel": "twitter",
+   "action": "search",
+   "method": "real-cli",
+   "backend": null,
+   "item_count": 0,
+   "at": "2026-12-22T08:13:26.412002+00:00",
+   "os": "Darwin",
+   "source_sha256": "ef28974a40c592298a719680d77c57c40bc68079afa826b835429b0daeb51681",
+   "passed": false,
+   "error": "NEED_LOGIN"
+  },
+  {
+   "channel": "twitter",
+   "action": "tweets",
+   "method": "real-cli",
+   "backend": null,
+   "item_count": 0,
+   "at": "2026-12-22T08:13:31.861947+00:00",
+   "os": "Darwin",
+   "source_sha256": "ef28974a40c592298a719680d77c57c40bc68079afa826b835429b0daeb51681",
+   "passed": false,
+   "error": "NEED_LOGIN"
+  },
+  {
+   "channel": "v2ex",
+   "action": "hot",
+   "method": "real-cli",
+   "backend": "v2ex-api",
+   "item_count": 3,
+   "at": "2026-12-22T08:16:25.157896+00:00",
+   "os": "Darwin",
+   "source_sha256": "ef28974a40c592298a719680d77c57c40bc68079afa826b835429b0daeb51681",
+   "passed": true,
+   "error": null
+  },
+  {
+   "channel": "v2ex",
+   "action": "node",
+   "method": "real-cli",
+   "backend": "v2ex-api",
+   "item_count": 3,
+   "at": "2026-12-22T08:16:31.812766+00:00",
+   "os": "Darwin",
+   "source_sha256": "ef28974a40c592298a719680d77c57c40bc68079afa826b835429b0daeb51681",
+   "passed": true,
+   "error": null
+  },
+  {
+   "channel": "v2ex",
+   "action": "read",
+   "method": "real-cli",
+   "backend": "v2ex-api",
+   "item_count": 1,
+   "at": "2026-12-22T08:16:39.676573+00:00",
+   "os": "Darwin",
+   "source_sha256": "ef28974a40c592298a719680d77c57c40bc68079afa826b835429b0daeb51681",
+   "passed": true,
+   "error": null
+  },
+  {
+   "channel": "v2ex",
+   "action": "user",
+   "method": "real-cli",
+   "backend": "v2ex-api",
+   "item_count": 1,
+   "at": "2026-12-22T08:16:41.534624+00:00",
+   "os": "Darwin",
+   "source_sha256": "ef28974a40c592298a719680d77c57c40bc68079afa826b835429b0daeb51681",
+   "passed": true,
+   "error": null
+  },
+  {
+   "channel": "web",
+   "action": "read",
+   "method": "real-cli",
+   "backend": "jina",
+   "item_count": 1,
+   "at": "2026-12-22T08:12:53.015793+00:00",
+   "os": "Darwin",
+   "source_sha256": "ef28974a40c592298a719680d77c57c40bc68079afa826b835429b0daeb51681",
+   "passed": true,
+   "error": null
+  },
+  {
+   "channel": "web",
+   "action": "search",
+   "method": "real-cli",
+   "backend": "exa",
+   "item_count": 2,
+   "at": "2026-12-22T08:12:52.128616+00:00",
+   "os": "Darwin",
+   "source_sha256": "ef28974a40c592298a719680d77c57c40bc68079afa826b835429b0daeb51681",
+   "passed": true,
+   "error": null
+  },
+  {
+   "channel": "xiaohongshu",
+   "action": "search",
+   "method": "real-cli",
+   "backend": null,
+   "item_count": 0,
+   "at": "2026-12-22T08:15:58.980435+00:00",
+   "os": "Darwin",
+   "source_sha256": "ef28974a40c592298a719680d77c57c40bc68079afa826b835429b0daeb51681",
+   "passed": false,
+   "error": "NEED_LOGIN"
+  },
+  {
+   "channel": "xiaoyuzhou",
+   "action": "transcribe",
+   "method": "real-cli",
+   "backend": "groq-whisper",
+   "item_count": 1,
+   "at": "2026-12-22T08:18:52.544144+00:00",
+   "os": "Darwin",
+   "source_sha256": "ef28974a40c592298a719680d77c57c40bc68079afa826b835429b0daeb51681",
+   "passed": true,
+   "error": null
+  },
+  {
+   "channel": "xueqiu",
+   "action": "hot_posts",
+   "method": "real-cli",
+   "backend": null,
+   "item_count": 0,
+   "at": "2026-12-22T08:16:42.477976+00:00",
+   "os": "Darwin",
+   "source_sha256": "ef28974a40c592298a719680d77c57c40bc68079afa826b835429b0daeb51681",
+   "passed": false,
+   "error": "UPSTREAM_BROKEN"
+  },
+  {
+   "channel": "xueqiu",
+   "action": "hot_stocks",
+   "method": "real-cli",
+   "backend": null,
+   "item_count": 0,
+   "at": "2026-12-22T08:16:42.926847+00:00",
+   "os": "Darwin",
+   "source_sha256": "ef28974a40c592298a719680d77c57c40bc68079afa826b835429b0daeb51681",
+   "passed": false,
+   "error": "NEED_LOGIN"
+  },
+  {
+   "channel": "xueqiu",
+   "action": "quote",
+   "method": "real-cli",
+   "backend": "tencent",
+   "item_count": 1,
+   "at": "2026-12-22T08:16:41.763130+00:00",
+   "os": "Darwin",
+   "source_sha256": "ef28974a40c592298a719680d77c57c40bc68079afa826b835429b0daeb51681",
+   "passed": true,
+   "error": null
+  },
+  {
+   "channel": "xueqiu",
+   "action": "search",
+   "method": "real-cli",
+   "backend": "tencent",
+   "item_count": 1,
+   "at": "2026-12-22T08:16:41.968019+00:00",
+   "os": "Darwin",
+   "source_sha256": "ef28974a40c592298a719680d77c57c40bc68079afa826b835429b0daeb51681",
+   "passed": true,
+   "error": null
+  },
+  {
+   "channel": "youtube",
+   "action": "read",
+   "method": "real-cli",
+   "backend": "yt-dlp",
+   "item_count": 1,
+   "at": "2026-12-22T08:13:38.374345+00:00",
+   "os": "Darwin",
+   "source_sha256": "ef28974a40c592298a719680d77c57c40bc68079afa826b835429b0daeb51681",
+   "passed": true,
+   "error": null
+  },
+  {
+   "channel": "youtube",
+   "action": "search",
+   "method": "real-cli",
+   "backend": "yt-dlp",
+   "item_count": 2,
+   "at": "2026-12-22T08:13:43.698926+00:00",
+   "os": "Darwin",
+   "source_sha256": "ef28974a40c592298a719680d77c57c40bc68079afa826b835429b0daeb51681",
+   "passed": true,
+   "error": null
+  },
+  {
+   "channel": "youtube",
+   "action": "subtitle",
+   "method": "real-cli",
+   "backend": "yt-dlp",
+   "item_count": 1,
+   "at": "2026-12-22T08:13:54.821043+00:00",
+   "os": "Darwin",
+   "source_sha256": "ef28974a40c592298a719680d77c57c40bc68079afa826b835429b0daeb51681",
+   "passed": true,
+   "error": null
+  },
+  {
+   "channel": "youtube",
+   "action": "transcribe",
+   "method": "real-cli",
+   "backend": "whisper",
+   "item_count": 1,
+   "at": "2026-12-22T08:14:09.586142+00:00",
+   "os": "Darwin",
+   "source_sha256": "ef28974a40c592298a719680d77c57c40bc68079afa826b835429b0daeb51681",
+   "passed": true,
+   "error": null
+  }
+ ]
+}

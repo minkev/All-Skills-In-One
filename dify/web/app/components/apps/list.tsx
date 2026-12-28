@@ -1,0 +1,210 @@
+import type { RecommendedAppResponse } from '@dify/contracts/api/console/explore/types.gen'
+import type { AppListCreationDialog } from './app-list-creation-modals'
+import type { AppListQuery } from './queries'
+import type { AppListUrlQuery } from './query-params'
+import { useDebouncedValue } from 'foxact/use-debounced-value'
+import { useAtomValue } from 'jotai'
+import { throttle, useQueryStates } from 'nuqs'
+import { lazy, Suspense, useId, useRef, useState } from 'react'
+import { workspacePermissionKeysAtom } from '@/context/permission-state'
+import { AppImportFileDrop } from '@/features/app-creation/app-import-file-drop'
+import { hasPermission } from '@/utils/permission'
+import { AppListCatalog } from './app-list-catalog'
+import { AppListCreationModals } from './app-list-creation-modals'
+import { AppListHeader } from './app-list-header'
+import { supportsPublishStatusFilter } from './app-type'
+import { APP_LIST_SEARCH_DEBOUNCE_MS } from './constants'
+import { StudioListNavigation } from './list-navigation'
+import { NotionResult } from './notion-result'
+import { buildAppListQueryInput } from './queries'
+import { appCreationQueryParsers, appListQueryParsers, serializeAppListQuery } from './query-params'
+
+const TagManagementDialog = lazy(() =>
+  import('@/features/tag-management/tag-management-dialog').then((mod) => ({
+    default: mod.TagManagementDialog,
+  })),
+)
+
+// Marks a creation history entry that the list pushed over its own entry, so closing can
+// go back to it. It lives in history.state because Back and Forward restore it with the entry.
+const PUSHED_CREATION_ENTRY = 'difyPushedAppCreation'
+const isPushedCreationEntry = () => window.history.state?.[PUSHED_CREATION_ENTRY] === true
+const markPushedCreationEntry = () =>
+  window.history.replaceState({ ...window.history.state, [PUSHED_CREATION_ENTRY]: true }, '')
+
+type AppListSortBy = NonNullable<AppListQuery['sort_by']>
+type AppListCategory = AppListUrlQuery['category']
+
+type Props = {
+  onCreateLearnDify?: (app: RecommendedAppResponse) => void
+  onTryLearnDify?: (app: RecommendedAppResponse) => void
+}
+
+export function List({ onCreateLearnDify, onTryLearnDify }: Props) {
+  const workspacePermissionKeys = useAtomValue(workspacePermissionKeysAtom)
+
+  const [urlQuery, setUrlQuery] = useQueryStates(appListQueryParsers)
+  const normalizedQuery: AppListUrlQuery = supportsPublishStatusFilter(urlQuery.category)
+    ? urlQuery
+    : { ...urlQuery, published: null }
+  const { category, keywords, creatorIDs, tagIDs, sort_by: sortBy, published } = normalizedQuery
+  const debouncedKeywords = useDebouncedValue(keywords, APP_LIST_SEARCH_DEBOUNCE_MS)
+  const scrollViewportRef = useRef<HTMLDivElement>(null)
+  const titleId = useId()
+  const [showTagManagementDialog, setShowTagManagementDialog] = useState(false)
+  const [creationQuery, setCreationQuery] = useQueryStates(appCreationQueryParsers)
+  // DSL import has no URL; it holds the file dropped on the list, if any.
+  const [dslImport, setDSLImport] = useState<{ droppedFile?: File } | null>(null)
+  const creationDialog: AppListCreationDialog = dslImport
+    ? { type: 'dsl', ...dslImport }
+    : creationQuery.create && { type: creationQuery.create }
+  const canCreateApp = hasPermission(workspacePermissionKeys, 'app.create_and_management')
+  const hasActiveFilters =
+    category !== 'all' ||
+    tagIDs.length > 0 ||
+    keywords.trim().length > 0 ||
+    debouncedKeywords.trim().length > 0 ||
+    creatorIDs.length > 0 ||
+    published !== null
+
+  const appListQuery: AppListQuery = buildAppListQueryInput({
+    category,
+    creatorIDs,
+    keywords: debouncedKeywords,
+    published,
+    sort_by: sortBy,
+    tagIDs,
+  })
+
+  const resetCatalogScroll = () => {
+    scrollViewportRef.current?.scrollTo({ top: 0 })
+  }
+  const changeCategory = (nextCategory: AppListCategory) => {
+    resetCatalogScroll()
+    void setUrlQuery({
+      category: nextCategory,
+      published: supportsPublishStatusFilter(nextCategory) ? published : null,
+    })
+  }
+  const changeTagIDs = (nextTagIDs: string[]) => {
+    resetCatalogScroll()
+    void setUrlQuery({ tagIDs: nextTagIDs })
+  }
+  const changeKeywords = (nextKeywords: string) => {
+    resetCatalogScroll()
+    void setUrlQuery({ keywords: nextKeywords })
+  }
+  const changeCreatorIDs = (nextCreatorIDs: string[]) => {
+    resetCatalogScroll()
+    void setUrlQuery({ creatorIDs: nextCreatorIDs })
+  }
+  const changeSortBy = (nextSortBy: AppListSortBy) => {
+    resetCatalogScroll()
+    void setUrlQuery({ sort_by: nextSortBy })
+  }
+  const changeUnpublishedOnly = (unpublishedOnly: boolean) => {
+    resetCatalogScroll()
+    void setUrlQuery({ published: unpublishedOnly ? 'unpublished' : null })
+  }
+
+  const openCreationDialog = async (create: 'blank' | 'template') => {
+    if (!canCreateApp) return
+    const switching = creationQuery.create !== null
+    const pushed = !switching || isPushedCreationEntry()
+    await setCreationQuery({ create, mode: null }, { history: switching ? 'replace' : 'push' })
+    if (pushed) markPushedCreationEntry()
+  }
+  const openCreateBlankModal = () => void openCreationDialog('blank')
+  const openCreateTemplateDialog = () => void openCreationDialog('template')
+  const closeCreationDialog = () => {
+    if (dslImport) {
+      setDSLImport(null)
+    } else if (isPushedCreationEntry()) {
+      window.history.back()
+    } else {
+      // Opened from a link or a reload: clear the query without leaving the page.
+      void setCreationQuery(null, { history: 'replace' })
+    }
+  }
+  const openCreateFromDSLModal = () => {
+    if (canCreateApp) setDSLImport({})
+  }
+  const openTagManagement = () => setShowTagManagementDialog(true)
+
+  return (
+    <StudioListNavigation
+      path="/apps"
+      href={serializeAppListQuery('/apps', normalizedQuery)}
+      flush={() =>
+        setUrlQuery(normalizedQuery, { history: 'replace', limitUrlUpdates: throttle(0) })
+      }
+    >
+      <AppImportFileDrop
+        disabled={!canCreateApp}
+        onFileSelect={(file) => setDSLImport({ droppedFile: file })}
+        className="flex h-0 min-h-0 shrink-0 grow flex-col bg-background-body"
+      >
+        <div
+          ref={scrollViewportRef}
+          role="region"
+          aria-labelledby={titleId}
+          tabIndex={-1}
+          className="flex min-h-0 grow flex-col overflow-x-hidden overflow-y-auto overscroll-contain outline-hidden"
+        >
+          <AppListHeader
+            titleId={titleId}
+            category={category}
+            tagIDs={tagIDs}
+            keywords={keywords}
+            creatorIDs={creatorIDs}
+            sortBy={sortBy}
+            unpublishedOnly={published === 'unpublished'}
+            onCategoryChange={changeCategory}
+            onTagIDsChange={changeTagIDs}
+            onKeywordsChange={changeKeywords}
+            onCreatorIDsChange={changeCreatorIDs}
+            onSortByChange={changeSortBy}
+            onUnpublishedOnlyChange={changeUnpublishedOnly}
+            onCreateBlank={openCreateBlankModal}
+            onCreateTemplate={openCreateTemplateDialog}
+            onImportDSL={openCreateFromDSLModal}
+            onOpenTagManagement={openTagManagement}
+            showCreateButton={canCreateApp}
+          />
+          <AppListCatalog
+            appListQuery={appListQuery}
+            canCreateApp={canCreateApp}
+            hasActiveFilters={hasActiveFilters}
+            onCreateBlank={openCreateBlankModal}
+            onCreateLearnDify={onCreateLearnDify}
+            onCreateTemplate={openCreateTemplateDialog}
+            onImportDSL={openCreateFromDSLModal}
+            onOpenTagManagement={openTagManagement}
+            onTryLearnDify={onTryLearnDify}
+            scrollViewportRef={scrollViewportRef}
+          />
+        </div>
+
+        <NotionResult />
+        <Suspense fallback={null}>
+          <TagManagementDialog
+            type="app"
+            show={showTagManagementDialog}
+            onClose={() => setShowTagManagementDialog(false)}
+          />
+        </Suspense>
+      </AppImportFileDrop>
+
+      <AppListCreationModals
+        canCreateApp={canCreateApp}
+        defaultMode={creationQuery.mode ?? (category === 'all' ? 'advanced-chat' : category)}
+        dialog={creationDialog}
+        onOpenChange={(open) => {
+          if (!open) closeCreationDialog()
+        }}
+        onOpenBlank={openCreateBlankModal}
+        onOpenTemplate={openCreateTemplateDialog}
+      />
+    </StudioListNavigation>
+  )
+}

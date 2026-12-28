@@ -1,0 +1,86 @@
+import type { ModelConfig, VisionSetting } from '@/app/components/workflow/types'
+import { produce } from 'immer'
+import { useAtomValue } from 'jotai'
+import { useCallback } from 'react'
+import { ModelFeatureEnum } from '@/app/components/header/account-setting/model-provider-page/declarations'
+import { useTextGenerationCurrentProviderAndModelAndModelList } from '@/app/components/header/account-setting/model-provider-page/hooks'
+import { isChatflowAtom } from '@/app/components/workflow/editor-resource/state'
+import { Resolution } from '@/types/app'
+
+type Payload = {
+  enabled: boolean
+  configs?: VisionSetting
+}
+
+type Params = {
+  payload: Payload
+  onChange: (payload: Payload) => void
+}
+const useConfigVision = (
+  model: ModelConfig,
+  {
+    payload = {
+      enabled: false,
+    },
+    onChange,
+  }: Params,
+) => {
+  const { currentModel: currModel } = useTextGenerationCurrentProviderAndModelAndModelList({
+    provider: model.provider,
+    model: model.name,
+  })
+
+  const isChatflow = useAtomValue(isChatflowAtom)
+
+  const isVisionModel = !!currModel?.features?.includes(ModelFeatureEnum.vision)
+
+  const handleVisionResolutionEnabledChange = useCallback(
+    (enabled: boolean) => {
+      const newPayload = produce(payload, (draft) => {
+        draft.enabled = enabled
+        if (enabled && isChatflow) {
+          draft.configs = {
+            detail: Resolution.high,
+            variable_selector: ['sys', 'files'],
+          }
+        } else if (!enabled) {
+          delete draft.configs
+        }
+      })
+      onChange(newPayload)
+    },
+    [isChatflow, onChange, payload],
+  )
+
+  const handleVisionResolutionChange = (config: VisionSetting) => {
+    const newPayload = produce(payload, (draft) => {
+      draft.configs = config
+    })
+    onChange(newPayload)
+  }
+
+  const handleModelChanged = useCallback(() => {
+    if (!isVisionModel) {
+      handleVisionResolutionEnabledChange(false)
+      return
+    }
+    if (payload.enabled) {
+      onChange({
+        enabled: true,
+        configs: {
+          detail: Resolution.high,
+          variable_selector: [],
+        },
+      })
+    }
+  }, [handleVisionResolutionEnabledChange, isVisionModel, onChange, payload.enabled])
+
+  return {
+    isVisionModel,
+    handleVisionResolutionEnabledChange,
+    handleVisionResolutionChange,
+    handleModelChanged,
+  }
+}
+
+export default useConfigVision

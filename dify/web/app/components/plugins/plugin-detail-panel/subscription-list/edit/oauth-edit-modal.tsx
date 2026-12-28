@@ -1,0 +1,196 @@
+import type { FormRefObject, FormSchema } from '@/app/components/base/form/types'
+import type { ParametersSchema, PluginDetail } from '@/app/components/plugins/types'
+import type { TriggerSubscription } from '@/app/components/workflow/block-selector/types'
+import { Button } from '@langgenius/dify-ui/button'
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogHeaderCloseButton,
+  DialogTitle,
+} from '@langgenius/dify-ui/dialog'
+import { useMutation } from '@tanstack/react-query'
+import { isEqual } from 'es-toolkit/predicate'
+import { useRef } from 'react'
+import { useTranslation } from 'react-i18next'
+import BaseForm from '@/app/components/base/form/components/base/base-form'
+import { FormTypeEnum } from '@/app/components/base/form/types'
+import { ReadmeEntrance } from '@/app/components/plugins/readme-panel/entrance'
+import { toast } from '@/app/notifications'
+import { updateTriggerSubscriptionMutationOptions } from '@/service/trigger-queries'
+import { getErrorMessage } from '@/utils/error-message'
+
+type Props = {
+  open?: boolean
+  onClose: () => void
+  subscription: TriggerSubscription
+  pluginDetail: PluginDetail
+}
+
+const normalizeFormType = (type: string): FormTypeEnum => {
+  switch (type) {
+    case 'string':
+    case 'text':
+      return FormTypeEnum.textInput
+    case 'password':
+    case 'secret':
+      return FormTypeEnum.secretInput
+    case 'number':
+    case 'integer':
+      return FormTypeEnum.textNumber
+    case 'boolean':
+      return FormTypeEnum.boolean
+    case 'select':
+      return FormTypeEnum.select
+    default:
+      if (Object.values(FormTypeEnum).includes(type as FormTypeEnum)) return type as FormTypeEnum
+      return FormTypeEnum.textInput
+  }
+}
+
+export const OAuthEditModal = ({ open = true, onClose, subscription, pluginDetail }: Props) => {
+  return (
+    <Dialog
+      open={open}
+      disablePointerDismissal
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) onClose()
+      }}
+    >
+      <DialogContent>
+        <OAuthEditModalContent
+          onClose={onClose}
+          subscription={subscription}
+          pluginDetail={pluginDetail}
+        />
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function OAuthEditModalContent({ onClose, subscription, pluginDetail }: Omit<Props, 'open'>) {
+  const { t } = useTranslation(['common', 'pluginTrigger'])
+  const { trigger } = pluginDetail.declaration
+
+  const { mutate: updateSubscription, isPending: isUpdating } = useMutation(
+    updateTriggerSubscriptionMutationOptions({ meta: { errorToast: false } }),
+  )
+
+  const parametersSchema: ParametersSchema[] = trigger?.subscription_constructor?.parameters || []
+
+  const formRef = useRef<FormRefObject>(null)
+
+  const handleConfirm = () => {
+    const formValues = formRef.current?.getFormValues({})
+    if (!formValues?.isCheckValidated) return
+
+    const name = formValues.values.subscription_name as string
+
+    // Extract parameters (exclude subscription_name and callback_url)
+    const newParameters = { ...formValues.values }
+    delete newParameters.subscription_name
+    delete newParameters.callback_url
+
+    // Only send parameters if changed
+    const hasChanged = !isEqual(newParameters, subscription.parameters || {})
+    const parameters = hasChanged ? newParameters : undefined
+
+    updateSubscription(
+      {
+        subscriptionId: subscription.id,
+        name,
+        parameters,
+      },
+      {
+        onSuccess: () => {
+          onClose()
+        },
+        onError: (error: unknown) => {
+          toast.error(
+            getErrorMessage(error) ??
+              t(($) => $['subscription.list.item.actions.edit.error'], { ns: 'pluginTrigger' }),
+          )
+        },
+      },
+    )
+  }
+
+  const formSchemas: FormSchema[] = [
+    {
+      name: 'subscription_name',
+      label: t(($) => $['modal.form.subscriptionName.label'], { ns: 'pluginTrigger' }),
+      placeholder: t(($) => $['modal.form.subscriptionName.placeholder'], {
+        ns: 'pluginTrigger',
+      }),
+      type: FormTypeEnum.textInput,
+      required: true,
+      default: subscription.name,
+    },
+    {
+      name: 'callback_url',
+      label: t(($) => $['modal.form.callbackUrl.label'], { ns: 'pluginTrigger' }),
+      placeholder: t(($) => $['modal.form.callbackUrl.placeholder'], { ns: 'pluginTrigger' }),
+      type: FormTypeEnum.textInput,
+      required: false,
+      default: subscription.endpoint || '',
+      disabled: true,
+      tooltip: t(($) => $['modal.form.callbackUrl.tooltip'], { ns: 'pluginTrigger' }),
+      showCopy: true,
+    },
+    ...parametersSchema.map((schema: ParametersSchema) => {
+      const normalizedType = normalizeFormType(schema.type)
+      return {
+        ...schema,
+        type: normalizedType,
+        tooltip: schema.description,
+        default: subscription.parameters?.[schema.name] || schema.default,
+        dynamicSelectParams:
+          normalizedType === FormTypeEnum.dynamicSelect
+            ? {
+                plugin_id: pluginDetail.plugin_id,
+                provider: subscription.provider,
+                action: 'provider',
+                parameter: schema.name,
+                credential_id: subscription.id,
+              }
+            : undefined,
+        fieldClassName:
+          schema.type === FormTypeEnum.boolean ? 'flex items-center justify-between' : undefined,
+        labelClassName: schema.type === FormTypeEnum.boolean ? 'mb-0' : undefined,
+      }
+    }),
+  ]
+
+  const title = t(($) => $['subscription.list.item.actions.edit.title'], { ns: 'pluginTrigger' })
+  const confirmButtonText = isUpdating
+    ? t(($) => $['operation.saving'], { ns: 'common' })
+    : t(($) => $['operation.save'], { ns: 'common' })
+
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle>{title}</DialogTitle>
+        <DialogHeaderCloseButton aria-label={t(($) => $['operation.close'], { ns: 'common' })} />
+      </DialogHeader>
+      <DialogBody>
+        <ReadmeEntrance pluginDetail={pluginDetail} presentation="dialog" />
+        <BaseForm
+          formSchemas={formSchemas}
+          ref={formRef}
+          labelClassName="system-sm-medium mb-2 flex items-center gap-1 text-text-primary"
+          formClassName="space-y-4"
+        />
+      </DialogBody>
+      <DialogFooter>
+        <Button onClick={onClose} disabled={isUpdating}>
+          {t(($) => $['operation.cancel'], { ns: 'common' })}
+        </Button>
+        <Button variant="primary" onClick={handleConfirm} disabled={isUpdating}>
+          {confirmButtonText}
+        </Button>
+      </DialogFooter>
+    </>
+  )
+}

@@ -1,0 +1,180 @@
+import type { ConversationItem } from '@/models/share'
+import {
+  AlertDialog,
+  AlertDialogCancelButton,
+  AlertDialogConfirmButton,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@langgenius/dify-ui/alert-dialog'
+import { IconButton } from '@langgenius/dify-ui/icon-button'
+import {
+  Sheet,
+  SheetBody,
+  SheetContent,
+  SheetHeader,
+  SheetHeaderCloseButton,
+  SheetTitle,
+  SheetTrigger,
+} from '@langgenius/dify-ui/sheet'
+import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import AppIcon from '@/app/components/base/app-icon'
+import { useOptionalWebAppConnections } from '@/app/components/share/connections/use-connections'
+import WebAppConnectionControls from '@/app/components/share/connections/webapp-connection-controls'
+import { useChatWithHistoryContext } from './context'
+import MobileOperationMenu from './header/mobile-operation-menu'
+import Operation from './header/operation'
+import InputsFormContent from './inputs-form/content'
+import Sidebar from './sidebar'
+import RenameModal from './sidebar/rename-modal'
+
+const HeaderInMobile = () => {
+  const signInRequired = useOptionalWebAppConnections()?.status === 'sign-in-required'
+  const {
+    appData,
+    currentConversationId,
+    currentConversationItem,
+    pinnedConversationList,
+    handleNewConversation,
+    handlePinConversation,
+    handleUnpinConversation,
+    handleDeleteConversation,
+    handleRenameConversation,
+    conversationRenaming,
+    inputsForms,
+    isResponding,
+  } = useChatWithHistoryContext()
+  const { t } = useTranslation(['common', 'layout', 'share'])
+  const isPin = pinnedConversationList.some((item) => item.id === currentConversationId)
+  const [showConfirm, setShowConfirm] = useState<ConversationItem | null>(null)
+  const [showRename, setShowRename] = useState<ConversationItem | null>(null)
+  const handleOperate = (type: string) => {
+    if (type === 'pin') handlePinConversation(currentConversationId)
+
+    if (type === 'unpin') handleUnpinConversation(currentConversationId)
+
+    if (type === 'delete') setShowConfirm(currentConversationItem as any)
+
+    if (type === 'rename') setShowRename(currentConversationItem as any)
+  }
+  const handleCancelConfirm = () => {
+    setShowConfirm(null)
+  }
+  const handleDelete = () => {
+    /* v8 ignore next 2 -- @preserve */
+    if (showConfirm) handleDeleteConversation(showConfirm.id, { onSuccess: handleCancelConfirm })
+  }
+  const handleCancelRename = () => {
+    setShowRename(null)
+  }
+  const handleRename = (newName: string) => {
+    /* v8 ignore next 2 -- @preserve */
+    if (showRename)
+      handleRenameConversation(showRename.id, newName, { onSuccess: handleCancelRename })
+  }
+  const [showChatSettings, setShowChatSettings] = useState(false)
+
+  return (
+    <>
+      <Sheet>
+        <div className="flex shrink-0 items-center gap-1 bg-mask-top2bottom-gray-50-to-transparent px-2 py-3">
+          <SheetTrigger
+            render={
+              <IconButton
+                aria-label={t(($) => $['sidebar.expandSidebar'], { ns: 'layout' })}
+                size="lg"
+                className="shrink-0"
+              >
+                <div aria-hidden="true" className="i-ri-menu-line size-4.5" />
+              </IconButton>
+            }
+          />
+          <div className="flex grow items-center justify-center">
+            {!currentConversationId && (
+              <>
+                <AppIcon className="me-2" size="tiny" icon={appData?.site} />
+                <div className="truncate system-md-semibold text-text-secondary">
+                  {appData?.site.title}
+                </div>
+              </>
+            )}
+            {currentConversationId && (
+              <Operation
+                title={currentConversationItem?.name || ''}
+                isPinned={!!isPin}
+                togglePin={() => handleOperate(isPin ? 'unpin' : 'pin')}
+                isShowDelete
+                isShowRenameConversation
+                onRenameConversation={() => handleOperate('rename')}
+                onDelete={() => handleOperate('delete')}
+              />
+            )}
+          </div>
+          <WebAppConnectionControls isResponding={isResponding} showSignIn={false} />
+          <MobileOperationMenu
+            handleResetChat={handleNewConversation}
+            handleViewChatSettings={() => setShowChatSettings(true)}
+            hideViewChatSettings={inputsForms.length < 1}
+            resetDisabled={signInRequired}
+          />
+        </div>
+        <SheetContent side="start" className="w-80">
+          <SheetHeader>
+            <SheetTitle className="sr-only">
+              {appData?.site.title || t(($) => $['sidebar.expandSidebar'], { ns: 'layout' })}
+            </SheetTitle>
+            <SheetHeaderCloseButton aria-label={t(($) => $['operation.close'], { ns: 'common' })} />
+          </SheetHeader>
+          <div className="flex min-h-0 flex-1">
+            <Sidebar />
+          </div>
+        </SheetContent>
+      </Sheet>
+      <Sheet open={showChatSettings} onOpenChange={setShowChatSettings}>
+        <SheetContent side="end" className="w-96">
+          <SheetHeader>
+            <SheetTitle>{t(($) => $['chat.chatSettingsTitle'], { ns: 'share' })}</SheetTitle>
+            <SheetHeaderCloseButton aria-label={t(($) => $['operation.close'], { ns: 'common' })} />
+          </SheetHeader>
+          <SheetBody>
+            <InputsFormContent />
+          </SheetBody>
+        </SheetContent>
+      </Sheet>
+      <AlertDialog open={!!showConfirm} onOpenChange={(open) => !open && handleCancelConfirm()}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {t(($) => $['chat.deleteConversation.title'], { ns: 'share' })}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {t(($) => $['chat.deleteConversation.content'], { ns: 'share' })}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancelButton>
+              {t(($) => $['operation.cancel'], { ns: 'common' })}
+            </AlertDialogCancelButton>
+            <AlertDialogConfirmButton onClick={handleDelete}>
+              {t(($) => $['operation.confirm'], { ns: 'common' })}
+            </AlertDialogConfirmButton>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      {showRename && (
+        <RenameModal
+          isShow
+          onClose={handleCancelRename}
+          saveLoading={conversationRenaming}
+          name={showRename?.name || ''}
+          onSave={handleRename}
+        />
+      )}
+    </>
+  )
+}
+
+export default HeaderInMobile

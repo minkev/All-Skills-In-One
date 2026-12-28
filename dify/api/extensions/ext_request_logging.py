@@ -1,0 +1,163 @@
+import json
+import logging
+import time
+from typing import NotRequired, TypedDict
+
+import flask
+import werkzeug.http
+from flask import Flask, g
+from flask.signals import request_finished, request_started
+from opentelemetry import propagate, trace
+
+from configs import dify_config
+from core.logging.context import (
+    clear_request_context,
+    get_logging_context,
+    get_trace_id,
+    start_http_request,
+    validate_request_id,
+)
+from core.network_access.client_ip import is_trusted_proxy_peer
+from extensions.otel.instrumentation import set_correlation_span_attributes
+
+logger = logging.getLogger(__name__)
+
+# Avoid reading a signed lookup before authentication or persisting its sealed credential.
+_BINDING_PATH = "/inner/api/knowledge-fs/tidb-binding"
+
+AccessLogAttributes = TypedDict(
+    "AccessLogAttributes",
+    {
+        "request_id": NotRequired[str],
+        "app_id": NotRequired[str],
+        "workflow_run_id": NotRequired[str],
+        "http.response.status_code": int,
+        "http.request.method": NotRequired[str],
+        "http.route": NotRequired[str],
+        "duration_ms": NotRequired[float],
+    },
+)
+
+
+def _is_content_type_json(content_type: str) -> bool:
+    if not content_type:
+        return False
+    content_type_no_option, _ = werkzeug.http.parse_options_header(content_type)
+    return content_type_no_option.lower() == "application/json"
+
+
+def _start_request(_sender: Flask, **_extra: object) -> None:
+    """Resolve the gateway ID before Flask invokes any admission or logging hook."""
+    request = flask.request
+    trusted_proxy = is_trusted_proxy_peer(request.environ, dify_config.REQUEST_ID_TRUSTED_PROXY_CIDRS)
+    request_id = validate_request_id(request.headers.get("X-Request-ID")) if trusted_proxy else ""
+    parent = trace.get_current_span(propagate.extract(request.headers)).get_span_context()
+    # A trusted Gateway can still forward a caller's W3C/B3 trace ID.
+    start_http_request(request_id, has_incoming_trace=bool(parent.trace_id))
+    if dify_config.ENABLE_REQUEST_LOGGING:
+        _log_request_started(_sender)
+
+
+def _clear_request(_error: BaseException | None) -> None:
+    """Drop all request values on normal teardown, failure or stream cancellation."""
+    clear_request_context()
+
+
+def _log_request_started(_sender, **_extra):
+    """Log the start of a request."""
+    # Record start time for access logging
+    g.__request_started_ts = time.perf_counter()
+
+    if not logger.isEnabledFor(logging.DEBUG):
+        return
+
+    request = flask.request
+    if request.path == _BINDING_PATH:
+        return
+    if not (_is_content_type_json(request.content_type) and request.data):
+        logger.debug("Received Request %s -> %s", request.method, request.path)
+        return
+    try:
+        json_data = json.loads(request.data)
+    except (TypeError, ValueError):
+        logger.exception("Failed to parse JSON request")
+        return
+    formatted_json = json.dumps(json_data, ensure_ascii=False, indent=2)
+    logger.debug(
+        "Received Request %s -> %s, Request Body:\n%s",
+        request.method,
+        request.path,
+        formatted_json,
+    )
+
+
+def _log_request_finished(_sender, response: flask.Response | None, **_extra):
+    """Log the end of a request.
+
+    Safe to call with or without an active Flask request context.
+    """
+    if response is None:
+        return
+
+    # request_finished reports the HTTP response, before any streaming body is consumed.
+    attributes: AccessLogAttributes = {
+        **get_logging_context().attributes(),
+        "http.response.status_code": response.status_code,
+    }
+    duration_ms = None
+    req_method = "-"
+    route = "-"
+    req_path = "-"
+    if flask.has_request_context():
+        start_ts = g.get("__request_started_ts")
+        if start_ts is not None:
+            duration_ms = round((time.perf_counter() - start_ts) * 1000, 3)
+            attributes["duration_ms"] = duration_ms
+        req_method = flask.request.method
+        req_path = flask.request.path
+        attributes["http.request.method"] = req_method
+        if flask.request.url_rule is not None:
+            route = flask.request.url_rule.rule
+            attributes["http.route"] = route
+
+    logger.info(
+        "%s %s %s %s %s",
+        req_method,
+        route,
+        response.status_code,
+        duration_ms if duration_ms is not None else "-",
+        get_trace_id(),
+        extra={"attributes": attributes},
+    )
+
+    if not logger.isEnabledFor(logging.DEBUG):
+        return
+
+    if req_path == _BINDING_PATH or not _is_content_type_json(response.content_type):
+        logger.debug("Response %s %s", response.status, response.content_type)
+        return
+
+    response_data = response.get_data(as_text=True)
+    try:
+        json_data = json.loads(response_data)
+    except (TypeError, ValueError):
+        logger.exception("Failed to parse JSON response")
+        return
+    formatted_json = json.dumps(json_data, ensure_ascii=False, indent=2)
+    logger.debug(
+        "Response %s %s, Response Body:\n%s",
+        response.status,
+        response.content_type,
+        formatted_json,
+    )
+
+
+def init_app(app: Flask):
+    """Install correlation even when optional request/response logs are disabled."""
+    request_started.connect(_start_request, app)
+    # The Flask instrumentor creates the SERVER span in an earlier before_request hook.
+    app.before_request(set_correlation_span_attributes)
+    app.teardown_request(_clear_request)
+    if not dify_config.ENABLE_REQUEST_LOGGING:
+        return
+    request_finished.connect(_log_request_finished, app)
